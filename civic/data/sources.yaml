@@ -1,0 +1,41 @@
+# Seed list for civic/data/scrape.py. One entry per site. `hosts` lists every host a page of
+# the site may be served from (redirect targets included). `seeds` are crawled to depth 2 when
+# the sitemaps give fewer than `min_sitemap_urls` pages.
+defaults:
+  max_fetch: 2500        # page fetches per site
+  max_keep: 400          # kept pages per site
+  min_sitemap_urls: 80
+sources:
+  # federal
+  - {jurisdiction: federal, agency: USAGov, hosts: [www.usa.gov], seeds: ["https://www.usa.gov/"], sitemaps: ["https://www.usa.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Social Security Administration, hosts: [www.ssa.gov], seeds: ["https://www.ssa.gov/"], sitemaps: ["https://www.ssa.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Internal Revenue Service, hosts: [www.irs.gov], seeds: ["https://www.irs.gov/"], sitemaps: ["https://www.irs.gov/sitemap.xml"], max_keep: 500, include: "^/(newsroom|individuals|credits-deductions|businesses|filing|refunds|payments|help|e-file-providers|taxtopics|charities-non-profits|retirement-plans|affordable-care-act|forms-pubs|tax-professionals|government-entities|identity-theft|pub/irs-news)"}
+  - {jurisdiction: federal, agency: Federal Student Aid, hosts: [studentaid.gov], seeds: ["https://studentaid.gov/"], sitemaps: ["https://studentaid.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: USCIS, hosts: [www.uscis.gov], seeds: ["https://www.uscis.gov/"], sitemaps: ["https://www.uscis.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Medicaid.gov, hosts: [www.medicaid.gov], seeds: ["https://www.medicaid.gov/"], sitemaps: ["https://www.medicaid.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: HealthCare.gov, hosts: [www.healthcare.gov], seeds: ["https://www.healthcare.gov/"], sitemaps: ["https://www.healthcare.gov/sitemap-index.xml"]}
+  - {jurisdiction: federal, agency: FEMA, hosts: [www.fema.gov], seeds: ["https://www.fema.gov/"], sitemaps: ["https://www.fema.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Benefits.gov, hosts: [www.benefits.gov], seeds: ["https://www.benefits.gov/"], sitemaps: ["https://www.benefits.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Medicare.gov, hosts: [www.medicare.gov], seeds: ["https://www.medicare.gov/"], sitemaps: ["https://www.medicare.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: HUD, hosts: [www.hud.gov], seeds: ["https://www.hud.gov/"], sitemaps: ["https://www.hud.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Department of Veterans Affairs, hosts: [www.va.gov], seeds: ["https://www.va.gov/"], sitemaps: ["https://www.va.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Consumer Financial Protection Bureau, hosts: [www.consumerfinance.gov], seeds: ["https://www.consumerfinance.gov/"], sitemaps: ["https://www.consumerfinance.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: Small Business Administration, hosts: [www.sba.gov], seeds: ["https://www.sba.gov/"], sitemaps: ["https://www.sba.gov/sitemap_index.xml"]}
+  - {jurisdiction: federal, agency: Centers for Medicare and Medicaid Services, hosts: [www.cms.gov], seeds: ["https://www.cms.gov/"], sitemaps: ["https://www.cms.gov/sitemap.xml"]}
+  - {jurisdiction: federal, agency: USDA Food and Nutrition Service, hosts: [www.fns.usda.gov], seeds: ["https://www.fns.usda.gov/"], sitemaps: []}
+  - {jurisdiction: federal, agency: USDA Farm Service Agency, hosts: [www.fsa.usda.gov], seeds: ["https://www.fsa.usda.gov/"], sitemaps: []}
+  - {jurisdiction: federal, agency: Office of Personnel Management, hosts: [www.opm.gov], seeds: ["https://www.opm.gov/"], sitemaps: []}
+  # maryland
+  - {jurisdiction: maryland, agency: Maryland.gov, hosts: [maryland.gov, www.maryland.gov], seeds: ["https://maryland.gov/"], sitemaps: []}
+  - {jurisdiction: maryland, agency: Maryland Department of Human Services, hosts: [dhs.maryland.gov], seeds: ["https://dhs.maryland.gov/"], sitemaps: ["https://dhs.maryland.gov/sitemap_index.xml"]}
+  - {jurisdiction: maryland, agency: Maryland Department of Health, hosts: [health.maryland.gov], seeds: ["https://health.maryland.gov/"], sitemaps: ["https://health.maryland.gov/sitemap.xml"]}
+  - {jurisdiction: maryland, agency: Maryland Motor Vehicle Administration, hosts: [mva.maryland.gov], seeds: ["https://mva.maryland.gov/"], sitemaps: ["https://mva.maryland.gov/sitemap.xml"]}
+  - {jurisdiction: maryland, agency: Comptroller of Maryland, hosts: [www.marylandtaxes.gov, marylandtaxes.gov, www.marylandcomptroller.gov, marylandcomptroller.gov], seeds: ["https://www.marylandtaxes.gov/"], sitemaps: ["https://www.marylandcomptroller.gov/sitemap.xml"]}
+  - {jurisdiction: maryland, agency: Maryland Department of Labor, hosts: [labor.maryland.gov], seeds: ["https://labor.maryland.gov/"], sitemaps: ["https://labor.maryland.gov/sitemap.xml"]}
+  - {jurisdiction: maryland, agency: Maryland Higher Education Commission, hosts: [mhec.maryland.gov], seeds: ["https://mhec.maryland.gov/"], sitemaps: ["https://mhec.maryland.gov/sitemap.xml"]}
+  - {jurisdiction: maryland, agency: Maryland State Department of Education, hosts: [msde.maryland.gov, marylandpublicschools.org], seeds: ["https://msde.maryland.gov/"], sitemaps: ["https://msde.maryland.gov/sitemap.xml"]}
+  # howard county
+  - {jurisdiction: howard_county, agency: Howard County Government, hosts: [www.howardcountymd.gov, howardcountymd.gov], seeds: ["https://www.howardcountymd.gov/"], sitemaps: ["https://www.howardcountymd.gov/sitemap.xml"], exclude: "showpublisheddocument|DocumentCenter|ShowDocument|Archive\\.aspx|/Calendar\\.aspx|download"}
+  - {jurisdiction: howard_county, agency: Howard County Library System, hosts: [hclibrary.org, www.hclibrary.org], seeds: ["https://www.hclibrary.org/"], sitemaps: []}
+  - {jurisdiction: howard_county, agency: Howard County Public School System, hosts: [www.hcpss.org, hcpss.org], seeds: ["https://www.hcpss.org/"], sitemaps: ["https://www.hcpss.org/sitemap.xml"]}
+  - {jurisdiction: howard_county, agency: Howard Community College, hosts: [www.howardcc.edu, howardcc.edu], seeds: ["https://www.howardcc.edu/"], sitemaps: ["https://www.howardcc.edu/sitemap.xml"]}
