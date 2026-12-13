@@ -297,3 +297,36 @@ def test_main_exits_nonzero_when_a_doc_failed(tmp_path, monkeypatch):
     monkeypatch.setattr(qa_gen, "generate", fake_generate)
     with pytest.raises(SystemExit, match="1 docs failed"):
         qa_gen.main(["--docs", str(docs_path), "--teacher-model", "m", "--provider", PROVIDER])
+
+
+def test_preflight_sets_no_token_cap_and_passes_reasoning_only_reply(tmp_path):
+    def handler(request):
+        body = json.loads(request.content)
+        if "preflight" in body["messages"][1]["content"]:
+            assert "max_tokens" not in body
+            return httpx.Response(200, json=ok_body([]))
+        return httpx.Response(200, json=ok_body(make_pairs(8)))
+
+    stats = asyncio.run(
+        qa_gen.generate(
+            make_docs("a" * 40), make_config(), tmp_path / "qa.jsonl", httpx.MockTransport(handler), run_preflight=True
+        )
+    )
+    assert stats.docs_kept == 1
+
+
+def test_null_content_is_retried_then_counted_as_failed(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        body = ok_body([])
+        body["choices"][0]["message"]["content"] = None
+        body["choices"][0]["finish_reason"] = "length"
+        return httpx.Response(200, json=body)
+
+    stats = run(make_docs("a" * 40), make_config(), tmp_path / "qa.jsonl", handler)
+    assert len(calls) == qa_gen.RETRIES + 1
+    assert stats.docs_failed == 1 and not (tmp_path / "qa.jsonl").read_text()
+    with pytest.raises(ValueError, match="no message content"):
+        qa_gen.parse_response(make_config(), {"provider": PROVIDER, "choices": [{"message": {"content": None}}]})

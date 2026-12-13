@@ -154,7 +154,10 @@ def check_provider(config: Config, body: dict) -> None:
 def parse_response(config: Config, body: dict) -> tuple[list, float | None]:
     """Returns (raw pairs, cost or None). Raises ProviderMismatchError or ValueError on a bad response."""
     check_provider(config, body)
-    content = body["choices"][0]["message"]["content"]
+    choice = body["choices"][0]
+    content = choice["message"]["content"]
+    if not isinstance(content, str):
+        raise ValueError(f"no message content (finish_reason {choice.get('finish_reason')!r})")
     pairs = json.loads(content)["pairs"]
     if not isinstance(pairs, list):
         raise ValueError("'pairs' is not a list")
@@ -185,8 +188,8 @@ async def post_with_retries(client: httpx.AsyncClient, config: Config, payload: 
 
 async def preflight(client: httpx.AsyncClient, config: Config) -> None:
     """One cheap call that must be served by the pinned provider; raises otherwise, before any batch spend."""
+    # No max_tokens: the teacher's mandatory reasoning would spend a small budget and leave no content.
     payload = build_request(config, "preflight", 'Reply with the JSON object {"pairs": []}.')
-    payload["max_tokens"] = 16
     await post_with_retries(client, config, payload, "preflight")
 
 
