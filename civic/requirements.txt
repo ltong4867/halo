@@ -1,8 +1,13 @@
 # CPU-side dependencies of the civic pipeline (data, scorer, eval); training runs in the Halo image.
-httpx>=0.27
-pandas>=2.2
-pyarrow>=16
-numpy>=1.26
-pyyaml>=6
-trafilatura>=1.12
 datasketch>=1.6
+httpx>=0.27
+lxml
+numpy>=1.26
+pandas>=2.2
+py3langid
+pyarrow>=16
+pyyaml>=6
+requests
+tiktoken
+trafilatura>=1.12
+transformers

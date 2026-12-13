@@ -64,7 +64,7 @@ def test_request_pins_provider_and_reads_key_from_config(tmp_path):
     run(make_docs("a" * 40), make_config(), tmp_path / "qa.jsonl", handler)
     auth, body = seen[0]
     assert auth == "Bearer test-key"
-    assert body["provider"] == {"order": [PROVIDER], "allow_fallbacks": False, "require_parameters": True}
+    assert body["provider"] == {"order": [PROVIDER], "allow_fallbacks": False}
     assert body["temperature"] == 0
     assert body["model"] == "vendor/model-1"
     assert body["response_format"] == {"type": "json_object"}

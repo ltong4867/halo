@@ -138,8 +138,10 @@ def build_request(config: Config, title: str, text_en: str) -> dict:
             {"role": "system", "content": config.system_prompt},
             {"role": "user", "content": f"Title: {title}\n\nPage text:\n{text_en}"},
         ],
+        # JSON mode is asked for, not required: OpenRouter's Anthropic endpoint lacks it, and requiring every
+        # parameter there leaves no endpoint (404). The system prompt asks for JSON and filter_pairs checks it.
         "response_format": {"type": "json_object"},
-        "provider": {"order": [config.provider], "allow_fallbacks": False, "require_parameters": True},
+        "provider": {"order": [config.provider], "allow_fallbacks": False},
     }
 
 
