@@ -189,9 +189,12 @@ class OpenRouterClient:
         if not isinstance(provider, str) or provider_key(provider) != provider_key(self.provider):
             raise _RetryableCallError(f"served by provider {provider!r}, not the pinned {self.provider!r}")
         try:
-            text = payload["choices"][0]["message"]["content"]
+            choice = payload["choices"][0]
+            text = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as missing:
             raise _RetryableCallError(f"a reply with no message content: {excerpt}") from missing
+        if choice.get("error") is not None or choice.get("finish_reason") not in ("stop", None):
+            raise _RetryableCallError(f"a choice that ended with {choice.get('finish_reason')!r}: {excerpt}")
         if not isinstance(text, str) or not text.strip():
             raise _RetryableCallError(f"an empty reply: {excerpt}")
         return text, provider

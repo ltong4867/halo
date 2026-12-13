@@ -90,10 +90,10 @@ async def judge_readability(client, args, requirements: list[str], completion: s
         body = await post_chat(client, OPENROUTER_URL, payload)
         served = body.get("provider")
         if normalize_provider(served) == normalize_provider(args.judge_provider):
-            choices = body.get("choices")
-            content = (choices[0].get("message") or {}).get("content") if choices else None
-            if content is None:
-                raise ValueError("judge reply has no content")
+            choice = (body.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content")
+            if content is None or choice.get("error") is not None or choice.get("finish_reason") not in ("stop", None):
+                raise ValueError(f"judge reply unusable (finish_reason {choice.get('finish_reason')!r})")
             return parse_verdicts(content, requirements)
     raise ValueError(f"judge served by {served!r}, pinned {args.judge_provider!r}")
 

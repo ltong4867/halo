@@ -139,6 +139,18 @@ def test_retries_exhausted_on_server_errors_is_invalid_not_zero():
     assert len(fake.requests) == 4
 
 
+def test_an_errored_choice_inside_a_200_is_invalid_not_zero():
+    fake = FakeOpenRouter(answers=ANSWERS)
+    errored = {"answers": [{"id": 1, "answer": "NOT STATED"}]}
+    body = {
+        "provider": "DeepInfra",
+        "choices": [{"message": {"content": json.dumps(errored)}, "finish_reason": "error"}],
+    }
+    fake.override = lambda attempt, request: httpx.Response(200, json=body)
+    result = score(build_scorer(fake, max_retries=1), "es", SPANISH_REWRITE)
+    assert result.score is None and "'error'" in result.invalid_reason
+
+
 def test_a_refused_request_is_not_retried():
     fake = FakeOpenRouter(answers=ANSWERS)
     fake.override = lambda attempt, body: httpx.Response(401, text="no auth")
