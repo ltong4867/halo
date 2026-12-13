@@ -1,6 +1,7 @@
 """prompts.parquet: one row per (doc, target language) holding the chat messages the policy is sampled on."""
 
 import argparse
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -20,8 +21,16 @@ def build_user_message(target_lang: str, title: str, text_en: str) -> str:
     )
 
 
-def build_prompts(docs: pd.DataFrame, langs: list[str], system_prompt: str) -> pd.DataFrame:
-    """Returns one row per doc and language.
+def doc_language(doc_id: str, langs: list[str]) -> str:
+    """The one language a doc gets in a one-language split: fixed by the doc_id's hash, so it never depends on which
+    other docs are present."""
+    return langs[int(hashlib.sha1(doc_id.encode()).hexdigest(), 16) % len(langs)]
+
+
+def build_prompts(
+    docs: pd.DataFrame, langs: list[str], system_prompt: str, one_lang_splits: frozenset[str] = frozenset()
+) -> pd.DataFrame:
+    """Returns one row per doc and language, or per doc alone for docs in `one_lang_splits`.
 
     `prompt` is the user text alone and `messages` the system plus user turns. Raises on an unknown language
     or a prompt_id collision.
@@ -31,7 +40,8 @@ def build_prompts(docs: pd.DataFrame, langs: list[str], system_prompt: str) -> p
         raise ValueError(f"unsupported language {unknown}; supported: {sorted(LANGUAGE_NAMES)}")
     rows = []
     for doc in docs.to_dict("records"):
-        for lang in langs:
+        doc_langs = [doc_language(doc["doc_id"], langs)] if doc["split"] in one_lang_splits else langs
+        for lang in doc_langs:
             user = build_user_message(lang, doc["title"], doc["text_en"])
             rows.append(
                 {
@@ -55,6 +65,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--qa", type=Path, help="qa.jsonl; keep only docs that have QA pairs")
     parser.add_argument("--out", type=Path, help="default: prompts.parquet beside --docs")
     parser.add_argument("--langs", default="es,zh", help="comma-separated target languages")
+    parser.add_argument(
+        "--one-lang-splits", default="", help="comma-separated splits whose docs get one language each, by doc_id hash"
+    )
     return parser.parse_args(argv)
 
 
@@ -66,7 +79,8 @@ def main(argv: list[str] | None = None) -> None:
         with args.qa.open() as handle:
             with_qa = {json.loads(line)["doc_id"] for line in handle if line.strip()}
         docs = docs[docs["doc_id"].isin(with_qa)]
-    prompts = build_prompts(docs, args.langs.split(","), SYSTEM_PROMPT_PATH.read_text().strip())
+    one_lang = frozenset(filter(None, args.one_lang_splits.split(",")))
+    prompts = build_prompts(docs, args.langs.split(","), SYSTEM_PROMPT_PATH.read_text().strip(), one_lang)
     out = args.out or args.docs.with_name("prompts.parquet")
     prompts.to_parquet(out, index=False)
     logger.info("wrote %d prompts from %d docs to %s", len(prompts), len(docs), out)

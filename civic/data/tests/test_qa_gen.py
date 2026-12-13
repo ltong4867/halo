@@ -330,3 +330,23 @@ def test_null_content_is_retried_then_counted_as_failed(tmp_path):
     assert stats.docs_failed == 1 and not (tmp_path / "qa.jsonl").read_text()
     with pytest.raises(ValueError, match="no message content"):
         qa_gen.parse_response(make_config(), {"provider": PROVIDER, "choices": [{"message": {"content": None}}]})
+
+
+def test_one_lang_splits_give_each_doc_one_hashed_language():
+    docs = pd.DataFrame(
+        [
+            {"doc_id": f"{i:02d}" + "x" * 38, "title": "T", "text_en": "t", "split": s}
+            for i, s in enumerate(["train"] * 6 + ["test"] * 2)
+        ]
+    )
+    out = build_prompts.build_prompts(docs, ["es", "zh"], "S", frozenset({"train"}))
+    train = out[out["split"] == "train"]
+    assert train["doc_id"].is_unique and len(train) == 6
+    assert set(train["target_lang"]) == {"es", "zh"}
+    assert all(
+        lang == build_prompts.doc_language(d, ["es", "zh"])
+        for d, lang in zip(train["doc_id"], train["target_lang"], strict=True)
+    )
+    alone = build_prompts.build_prompts(docs.iloc[:1], ["es", "zh"], "S", frozenset({"train"}))
+    assert alone["target_lang"].tolist() == train["target_lang"].tolist()[:1]
+    assert len(out[out["split"] == "test"]) == 4
