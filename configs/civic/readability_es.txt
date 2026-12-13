@@ -1,0 +1,8 @@
+# Requisitos de legibilidad para una reescritura en español: uno por línea, cinco en total, cada uno se cumple o no.
+# Los archivos de configuración configs/civic/arm_*.yaml copian estas líneas en orden (plain_words, short_sentences,
+# script_register, structure, no_added_facts); civic/tests/test_rubric_sync.py comprueba que coinciden.
+- Usa palabras comunes y explica en palabras sencillas cada término técnico o legal la primera vez que aparece.
+- Usa oraciones cortas, con una sola idea cada una, en voz activa.
+- Todo el texto está en español y se dirige al lector de «usted», nunca de «tú»; solo los nombres propios quedan en inglés.
+- Organiza el contenido con títulos o listas y dice primero lo que el lector debe hacer, con fechas y montos fáciles de encontrar.
+- No agrega datos, requisitos, plazos, montos, contactos ni consejos que no estén en el texto original.

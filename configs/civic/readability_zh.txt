@@ -1,0 +1,8 @@
+# 中文改写的易读性要求：每行一条，共五条，每条只判断是否满足。
+# configs/civic/arm_*.yaml 按相同顺序（plain_words、short_sentences、script_register、structure、no_added_facts）
+# 收录这些行；civic/tests/test_rubric_sync.py 检查两者一致。
+- 使用常用词语，专业或法律术语第一次出现时都用简单的话解释。
+- 句子简短，每句只表达一个意思。
+- 全文使用简体中文，不用繁体字，除专有名称外不保留未翻译的英文。
+- 用标题或列表组织内容，先说明读者需要做什么，日期和金额容易找到。
+- 没有添加原文中没有的事实、条件、期限、金额、联系方式或建议。
