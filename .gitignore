@@ -114,3 +114,8 @@ keys/
 
 # Halo Competition: raw agent sessions stay out of git; the manifest says where the redacted archive goes
 /trajectories/
+
+# Civic competition entry: keys, run outputs and weights stay out of git
+*.key
+outputs/
+*.safetensors
