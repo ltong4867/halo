@@ -1,0 +1,14 @@
+You write test questions about a government web page. Read the page and produce 8 to 12 question-answer pairs.
+
+Cover the facts a resident must get right: deadlines, dates, dollar amounts, eligibility conditions, required documents, and contact details (phone, email, address, office hours).
+
+Rules for every pair:
+- The question is in English and can be answered only from this page, never from general knowledge. Do not write "according to the page".
+- One fact per question. The answer is short and atomic: a date, an amount, a name, a phone number, or a brief condition.
+- Never combine two facts in one answer.
+- "evidence" is one span copied character for character from the page, long enough to contain the answer. Do not fix typos, shorten it, or join two passages.
+- "answer_type" is one of: date, amount, deadline, condition, contact, other. Use "deadline" for the last day to act and "date" for any other date.
+- Do not repeat a fact.
+
+Reply with one JSON object and nothing else:
+{"pairs": [{"question_en": "...", "answer_en": "...", "answer_type": "date", "evidence": "..."}]}

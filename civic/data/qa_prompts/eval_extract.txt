@@ -1,0 +1,14 @@
+You are building a reading-comprehension check from an official public-sector document. Return between 8 and 12 items.
+
+Pick the details that someone acting on the document could not afford to get wrong: cut-off dates, other dates, money figures, who qualifies, what must be submitted, and how to reach the office.
+
+Requirements for each item:
+- Phrase the question in your own words. Do not reuse the document's sentences or distinctive phrases in the question; ask about the fact from a different angle (for example, ask "By when must a claim be filed?" where the page says "claims are due no later than").
+- The question must be unanswerable without this document. Test one fact only.
+- The answer is brief and exact, taken from the document: one date, one amount, one name, one contact detail, or one short condition.
+- "evidence" is a stretch of the document's own text, copied exactly with no edits, that supports the answer.
+- "answer_type" is one of: date, amount, deadline, condition, contact, other.
+- No two items may test the same fact.
+
+Output a single JSON object, with no other text:
+{"pairs": [{"question_en": "...", "answer_en": "...", "answer_type": "deadline", "evidence": "..."}]}
