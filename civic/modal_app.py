@@ -115,10 +115,20 @@ def _wait_for_server(proc: subprocess.Popen) -> None:
 
 
 @app.function(image=serve_image, gpu=GPU, volumes={OUTPUTS: volume}, secrets=[hf_secret], timeout=3 * 3600)
-def generate(adapters: dict[str, str], prompts: str, docs: str, split: str, out_dir: str, limit: int = 0) -> dict:
-    """Serves the base model with `adapters` (name -> engine adapter dir) and writes greedy completions of `split`
-    for the base and every adapter to `out_dir/<name>.jsonl`. Returns each generator's exit code; raises after the
-    last generator when any of them failed."""
+def generate(
+    adapters: dict[str, str],
+    prompts: str,
+    docs: str,
+    split: str,
+    out_dir: str,
+    limit: int = 0,
+    samples: int = 1,
+    temperature: float = 0.0,
+) -> dict:
+    """Serves the base model with `adapters` (name -> engine adapter dir) and writes `samples` completions at
+    `temperature` per prompt of each split in `split` (comma-separated) for the base and every adapter to
+    `out_dir/<split>/<name>.jsonl`. Returns each generator's exit code; raises after the last generator when any of
+    them failed."""
     volume.reload()
     serve = [
         "vllm", "serve", BASE_MODEL, "--served-model-name", "base", "--chat-template", CHAT_TEMPLATE,
@@ -134,15 +144,17 @@ def generate(adapters: dict[str, str], prompts: str, docs: str, split: str, out_
         try:
             _wait_for_server(server)
             codes = {}
-            for name in ["base", *adapters]:
-                cmd = [
-                    sys.executable, "-m", "civic.eval.generate", "--prompts", prompts, "--docs", docs,
-                    "--split", split, "--out", f"{out_dir}/{name}.jsonl", "--backend", "vllm",
-                    "--base-url", f"http://localhost:{VLLM_PORT}/v1", "--model", name, "--temperature", "0",
-                    "--concurrency", "64", "--limit", str(limit),
-                ]  # fmt: skip
-                codes[name] = _run_logged(cmd, log_dir / f"{name}.log")
-                volume.commit()
+            for one_split in split.split(","):
+                for name in ["base", *adapters]:
+                    cmd = [
+                        sys.executable, "-m", "civic.eval.generate", "--prompts", prompts, "--docs", docs,
+                        "--split", one_split, "--out", f"{out_dir}/{one_split}/{name}.jsonl", "--backend", "vllm",
+                        "--base-url", f"http://localhost:{VLLM_PORT}/v1", "--model", name,
+                        "--temperature", str(temperature), "--samples", str(samples), "--concurrency", "64",
+                        "--limit", str(limit),
+                    ]  # fmt: skip
+                    codes[f"{one_split}/{name}"] = _run_logged(cmd, log_dir / f"{one_split}_{name}.log")
+                    volume.commit()
         finally:
             server.terminate()
             server.wait(timeout=120)
@@ -204,9 +216,12 @@ def train_arms(arms: str, hashes: str, seeds: str = "42", tag: str = "") -> None
 
 
 @app.local_entrypoint()
-def generate_test(runs: str = "", limit: int = 0, tag: str = "") -> None:
-    """Greedy test-split completions from the base model and each trained run's adapter
-    (`outputs/civic/runs/<run><tag>/engine`, a run named `<arm>-s<seed>`)."""
+def generate_test(
+    runs: str = "", split: str = "test", samples: int = 3, temperature: float = 0.7, limit: int = 0, tag: str = ""
+) -> None:
+    """`samples` completions per prompt of each split in `split` (comma-separated) at `temperature` from the base model
+    and each trained run's adapter (`outputs/civic/runs/<run><tag>/engine`, a run named `<arm>-s<seed>`), into
+    `outputs/civic/gen/<split>/<name>.jsonl`."""
     logging.basicConfig(level=logging.INFO)
     adapters = {run: f"outputs/civic/runs/{run}{tag}/engine" for run in runs.split(",") if run}
     logger.info(
@@ -215,8 +230,10 @@ def generate_test(runs: str = "", limit: int = 0, tag: str = "") -> None:
             adapters,
             "outputs/civic/data/prompts_cand.parquet",
             "outputs/civic/data/civic_docs.parquet",
-            "test",
+            split,
             "outputs/civic/gen",
             limit,
+            samples,
+            temperature,
         ),
     )
