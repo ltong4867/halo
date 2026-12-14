@@ -2,7 +2,8 @@
 # Retrains one civic offline-GRPO arm from the public dataset, on one GPU in the Halo image:
 #   bash civic/train_arm.sh <fixed|ptn|lagrangian> [seed]
 # It downloads offline_grpo_<arm>.jsonl from the Hub, checks it is the file the submitted adapters were trained on,
-# and runs that arm's config unchanged. The adapter lands in outputs/civic/runs/<arm>-s<seed>-<timestamp>.
+# and runs that arm's config with only its dataset path pointed at the download. Everything it writes goes under
+# CIVIC_OUT (default $TMPDIR/civic, outside the repository): the adapter lands in runs/<arm>-s<seed>-<timestamp>.
 set -euo pipefail
 
 arm=${1:?usage: bash civic/train_arm.sh <fixed|ptn|lagrangian> [seed]}
@@ -15,16 +16,23 @@ case "$arm" in
 esac
 repo=${CIVIC_DATASET_REPO:-notindependentwhoisthat/civic-plain-qa}
 file=offline_grpo_${arm}.jsonl
+out=${CIVIC_OUT:-${TMPDIR:-/tmp}/civic}
+data_file=$out/data/$file
 
-mkdir -p outputs/civic/data
+mkdir -p "$out/data"
 python -c 'import shutil, sys; from huggingface_hub import hf_hub_download; shutil.copyfile(hf_hub_download(sys.argv[1], sys.argv[2], repo_type="dataset"), sys.argv[3])' \
-  "$repo" "$file" "outputs/civic/data/$file"
-actual=$(sha256sum "outputs/civic/data/$file" | cut -d' ' -f1)
+  "$repo" "$file" "$data_file"
+actual=$(sha256sum "$data_file" | cut -d' ' -f1)
 if [ "$actual" != "$expected" ]; then
   echo "$file has sha256 $actual, expected $expected: $repo does not hold the submitted training data" >&2
   exit 1
 fi
 
-output_dir=outputs/civic/runs/${arm}-s${seed}-$(date -u +%Y%m%dT%H%M%S)
-python scripts/training/grpo/offline.py "configs/civic/offline_${arm}.yaml" --seed="$seed" --output_dir="$output_dir"
+run=${arm}-s${seed}-$(date -u +%Y%m%dT%H%M%S)
+output_dir=$out/runs/$run
+config=$out/configs/$run.yaml
+mkdir -p "$out/configs"
+sed "s#^- outputs/civic/data/${file}\$#- ${data_file}#" "configs/civic/offline_${arm}.yaml" > "$config"
+grep -qxF -- "- $data_file" "$config" || { echo "configs/civic/offline_${arm}.yaml names no dataset line to repoint" >&2; exit 1; }
+python scripts/training/grpo/offline.py "$config" --seed="$seed" --output_dir="$output_dir"
 echo "adapter checkpoints in $output_dir"

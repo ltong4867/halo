@@ -3,7 +3,7 @@
 #
 # Usage:
 #   bash civic/eval/score_model.sh NAME [ADAPTER] [SEED]
-#     NAME     Model label written to outputs (outputs/civic/score/<NAME>-s<SEED>).
+#     NAME     Model label; outputs go to $CIVIC_OUT/score/<NAME>-s<SEED>.
 #     ADAPTER  Optional local directory or Hugging Face repo id of a PEFT LoRA adapter (empty for base).
 #     SEED     Optional integer seed for generation (default: 0). Runs once per seed; invoke again for more seeds.
 #
@@ -13,7 +13,10 @@
 #     transformers 5.26, peft, and the White Circle offline scorer.
 #   - Environment variables OPENAI_API_KEY (faithfulness reader and readability judge) and WHITECIRCLE_API_KEY
 #     (policy checklist) set before invocation.
-#   - Optional overrides: CIVIC_DATA (default outputs/civic/eval_data) and
+#   - Optional overrides: CIVIC_OUT (default $TMPDIR/civic, outside the repository), CIVIC_DATA (default
+#     $CIVIC_OUT/eval_data), CIVIC_POLICY_CONFIG (default configs/civic/policy_score.yaml; the White Circle
+#     environment and policy IDs there belong to the submitting account, so another account points this at a copy
+#     holding the IDs that `halo run create-whitecircle-policies` printed for civic/policies/checklist.json) and
 #     CIVIC_DATASET (default notindependentwhoisthat/civic-plain-qa).
 
 set -euo pipefail
@@ -37,9 +40,11 @@ NAME="$1"
 ADAPTER="${2:-}"
 SEED="${3:-0}"
 
-DATA="${CIVIC_DATA:-outputs/civic/eval_data}"
+CIVIC_OUT="${CIVIC_OUT:-${TMPDIR:-/tmp}/civic}"
+DATA="${CIVIC_DATA:-$CIVIC_OUT/eval_data}"
+POLICY_CONFIG="${CIVIC_POLICY_CONFIG:-configs/civic/policy_score.yaml}"
 DATASET="${CIVIC_DATASET:-notindependentwhoisthat/civic-plain-qa}"
-OUT="outputs/civic/score/${NAME}-s${SEED}"
+OUT="$CIVIC_OUT/score/${NAME}-s${SEED}"
 
 if [[ ! -f "$DATA/prompts_eval.parquet" || ! -f "$DATA/civic_docs.parquet" || ! -f "$DATA/qa_eval.jsonl" ]]; then
   mkdir -p "$DATA"
@@ -109,7 +114,7 @@ python -m civic.reward.policy_rows to-rows \
   --prompts "$DATA/prompts_eval.parquet" \
   --out "$OUT/policy_rows.jsonl"
 
-python scripts/before_training/score_offline_grpo.py configs/civic/policy_score.yaml \
+python scripts/before_training/score_offline_grpo.py "$POLICY_CONFIG" \
   --input "$OUT/policy_rows.jsonl" \
   --output "$OUT/policy_scored.jsonl"
 
