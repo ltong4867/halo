@@ -221,3 +221,10 @@ def test_empty_common_prompt_set_raises(tmp_path):
     }
     with pytest.raises(ValueError, match="no prompt has a valid item in every run"):
         run_main(tmp_path, runs)
+
+
+def test_items_without_doc_id_raise(tmp_path):
+    items = [{key: value for key, value in row.items() if key != "doc_id"} for row in build_items(BASE_ROWS)]
+    run = write_run(tmp_path, "base", items, BASE_POLICY)
+    with pytest.raises(ValueError, match=r"run base: items .* lacks columns \['doc_id'\]"):
+        run_main(tmp_path, {"base": run})

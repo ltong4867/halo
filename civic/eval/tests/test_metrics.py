@@ -167,6 +167,21 @@ def test_cluster_bootstrap_point_estimate_is_the_plain_mean_for_unequal_clusters
     assert low < mean < high
 
 
+def test_cluster_bootstrap_weights_clusters_by_their_pair_count():
+    # Pair-weighted gives roughly (0.06, 0.5); averaging cluster means unweighted would give (0.2, 0.8).
+    diffs = np.array([0.0] * 20 + [1.0] * 5)
+    clusters = np.array([f"big{i // 4}" for i in range(20)] + [f"s{i}" for i in range(5)])
+    mean, low, high = paired_cluster_bootstrap(diffs, clusters)
+    assert mean == pytest.approx(0.2)
+    assert low < 0.15
+    assert high < 0.6
+
+
+def test_cluster_bootstrap_rejects_null_cluster_labels():
+    with pytest.raises(ValueError, match="null"):
+        paired_cluster_bootstrap(np.array([1.0, 2.0]), np.array(["a", None], dtype=object))
+
+
 def test_bootstrap_is_seeded_and_empty_input_is_nan():
     diffs = np.array([0.3, -0.1, 0.5, 0.0, 0.2, 0.9, -0.4, 0.15])
     clusters = np.array([0, 0, 1, 1, 2, 3, 4, 4])

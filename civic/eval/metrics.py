@@ -121,13 +121,15 @@ def paired_cluster_bootstrap(
     """Mean of the per-pair differences and its percentile cluster-bootstrap interval (``CONFIDENCE``). Each
     resample draws as many clusters as there are distinct ones, with replacement, takes every pair of each drawn
     cluster and averages over all pairs taken, so the point estimate is the plain mean. Returns NaNs for no pairs.
-    Raises ``ValueError`` if the two arrays differ in length."""
+    Raises ``ValueError`` if the two arrays differ in length or a cluster label is null."""
     differences = np.asarray(differences, dtype=float)
     clusters = np.asarray(clusters)
     if differences.shape != clusters.shape:
         raise ValueError(f"{differences.size} differences but {clusters.size} cluster labels")
     if differences.size == 0:
         return float("nan"), float("nan"), float("nan")
+    if pd.isna(clusters).any():
+        raise ValueError("cluster labels must not be null")
     codes, uniques = pd.factorize(clusters)
     n_clusters = len(uniques)
     sums = np.bincount(codes, weights=differences, minlength=n_clusters)

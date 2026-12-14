@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> None:
 
     runs, counts = {}, {}
     for name, run_dir in run_dirs.items():
-        items = read_jsonl(run_dir / "items.jsonl", name, "items", [*KEYS, "invalid_reason"])
+        items = read_jsonl(run_dir / "items.jsonl", name, "items", [*KEYS, "doc_id", "invalid_reason"])
         policy = read_jsonl(policy_paths[name], name, "policy", [*KEYS, "policy"])
         runs[name] = merge_policy(items, policy, name)
         counts[name] = {
