@@ -481,4 +481,5 @@ def test_judge_sends_a_temperature_only_when_given(temperature):
     verdicts = asyncio.run(judge())
     assert [v["met"] for v in verdicts] == [True]
     assert ("temperature" in sent[0]) is (temperature is not None)
+    assert sent[0]["max_tokens"] == run_eval.JUDGE_MAX_TOKENS
     assert sent[0]["provider"] == {"order": ["openai"], "allow_fallbacks": False, "require_parameters": True}

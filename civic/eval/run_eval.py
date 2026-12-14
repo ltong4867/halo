@@ -22,6 +22,9 @@ from civic.reward import build_scorer
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Room for a reasoning judge's thinking and its verdicts. OpenRouter holds each call's maximum cost against the
+# balance while it runs, so an unbounded call at the model's full output limit can refuse a funded account (HTTP 402).
+JUDGE_MAX_TOKENS = 8192
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 JUDGE_TIMEOUT_S = 60.0
 N_REQUIREMENTS = 5
@@ -82,6 +85,7 @@ async def judge_readability(client, args, requirements: list[str], completion: s
     payload = {
         "model": args.judge_model,
         "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": JUDGE_MAX_TOKENS,
         "provider": {"order": [args.judge_provider], "allow_fallbacks": False, "require_parameters": True},
     }
     # A reasoning judge takes no temperature, and require_parameters would then leave no endpoint (HTTP 404).
