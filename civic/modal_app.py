@@ -221,7 +221,8 @@ def generate_test(
 ) -> None:
     """`samples` completions per prompt of each split in `split` (comma-separated) at `temperature` from the base model
     and each trained run's adapter (`outputs/civic/runs/<run><tag>/engine`, a run named `<arm>-s<seed>`), into
-    `outputs/civic/gen/<split>/<name>.jsonl`."""
+    `outputs/civic/gen<tag>/<split>/<name>.jsonl`. Retrained adapters need a new `tag`: the generator resumes a file
+    by model name, so an old directory would keep the previous adapters' completions."""
     logging.basicConfig(level=logging.INFO)
     adapters = {run: f"outputs/civic/runs/{run}{tag}/engine" for run in runs.split(",") if run}
     logger.info(
@@ -231,7 +232,7 @@ def generate_test(
             "outputs/civic/data/prompts_cand.parquet",
             "outputs/civic/data/civic_docs.parquet",
             split,
-            "outputs/civic/gen",
+            f"outputs/civic/gen{tag}",
             limit,
             samples,
             temperature,

@@ -1,6 +1,6 @@
-"""Checks of the reward combination: ptn standardizes each term within its own group, the lagrangian arm reduces to
-ptn at unit multipliers, calibration maximizes the gated objective of the greedy pick, and main writes the datasets
-and report."""
+"""Checks of the reward combination: ptn standardizes each term within its own group, the lagrangian arm is ptn of
+the target-clipped scores at unit multipliers and ignores differences above a target, calibration maximizes the gated
+objective of the greedy pick, and main writes the datasets and report."""
 
 import json
 
@@ -14,6 +14,7 @@ from civic.reward.combine import (
     combined_rewards,
     greedy_selection,
     group_arrays,
+    load_groups,
     main,
 )
 
@@ -27,21 +28,23 @@ def sample_std(values: np.ndarray) -> float:
 def test_one_term_gives_its_group_standardized_scores():
     s = np.array([0.1, 0.4, 0.9, 0.5])
     expected = (s - s.mean()) / sample_std(s)
-    np.testing.assert_allclose(combined_rewards({"readability": s}, "ptn", {}), expected, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(combined_rewards({"readability": s}, "ptn", {}, {}), expected, rtol=0, atol=1e-15)
 
 
 @pytest.mark.parametrize("term", ["readability", "faithfulness"])
 def test_ptn_ignores_a_positive_affine_transform_of_one_term(term):
     group = {"readability": np.array([0.9, 0.5, 0.2]), "faithfulness": np.array([0.5, 0.6, 0.55])}
     moved = {**group, term: 10.0 * group[term] + 3.0}
-    np.testing.assert_allclose(combined_rewards(moved, "ptn", {}), combined_rewards(group, "ptn", {}), atol=1e-12)
+    np.testing.assert_allclose(
+        combined_rewards(moved, "ptn", {}, {}), combined_rewards(group, "ptn", {}, {}), atol=1e-12
+    )
 
 
 def test_fixed_follows_the_scale_of_a_term():
     group = {"readability": np.array([0.9, 0.5, 0.2]), "faithfulness": np.array([0.5, 0.6, 0.55])}
     moved = {**group, "faithfulness": 10.0 * group["faithfulness"]}
-    assert np.argmax(combined_rewards(group, "fixed", {})) == 0
-    assert np.argmax(combined_rewards(moved, "fixed", {})) == 1
+    assert np.argmax(combined_rewards(group, "fixed", {}, {})) == 0
+    assert np.argmax(combined_rewards(moved, "fixed", {}, {})) == 1
 
 
 def test_each_group_is_scaled_by_its_own_spread():
@@ -49,7 +52,7 @@ def test_each_group_is_scaled_by_its_own_spread():
     narrow = {"readability": np.full(3, 0.5), "faithfulness": np.array([0.90, 0.91, 0.95])}
     divisors = []
     for group in (wide, narrow):
-        contribution = combined_rewards(group, "ptn", {})
+        contribution = combined_rewards(group, "ptn", {}, {})
         assert sample_std(contribution) == pytest.approx(1.0, abs=1e-12)
         assert contribution.mean() == pytest.approx(0.0, abs=1e-12)
         centred = group["faithfulness"] - group["faithfulness"].mean()
@@ -63,24 +66,40 @@ def test_a_term_flat_within_its_group_contributes_nothing(flat):
     readability = np.array([0.2, 0.8, 0.5])
     group = {"readability": readability, "faithfulness": flat, "policy": np.ones(3)}
     expected = (readability - readability.mean()) / sample_std(readability)
-    assert np.array_equal(combined_rewards(group, "ptn", {}), expected)
+    assert np.array_equal(combined_rewards(group, "ptn", {}, {}), expected)
     multipliers = {"faithfulness": 3.0, "policy": 0.2}
-    assert np.array_equal(combined_rewards(group, "lagrangian", multipliers), expected)
+    targets = {"faithfulness": 0.9, "policy": 0.98}
+    assert np.array_equal(combined_rewards(group, "lagrangian", multipliers, targets), expected)
 
 
-def test_lagrangian_at_unit_multipliers_is_ptn():
+def test_lagrangian_at_unit_multipliers_is_ptn_of_the_clipped_scores():
     rng = np.random.default_rng(0)
+    targets = {"faithfulness": 0.6, "policy": 0.7}
     for _ in range(20):
         group = {t: rng.uniform(size=4) for t in TERMS}
-        ptn = combined_rewards(group, "ptn", {})
-        assert np.array_equal(combined_rewards(group, "lagrangian", {"faithfulness": 1.0, "policy": 1.0}), ptn)
-        assert np.array_equal(combined_rewards(group, "lagrangian", {}), ptn)
-        assert not np.allclose(combined_rewards(group, "lagrangian", {"faithfulness": 2.0, "policy": 1.0}), ptn)
+        clipped = {t: np.minimum(s, targets[t]) if t in targets else s for t, s in group.items()}
+        ptn = combined_rewards(clipped, "ptn", {}, {})
+        unit = {"faithfulness": 1.0, "policy": 1.0}
+        assert np.array_equal(combined_rewards(group, "lagrangian", unit, targets), ptn)
+        assert np.array_equal(combined_rewards(group, "lagrangian", {}, targets), ptn)
+        if all(np.ptp(clipped[t]) > 0 for t in targets):
+            heavier = combined_rewards(group, "lagrangian", {"faithfulness": 2.0, "policy": 1.0}, targets)
+            assert not np.allclose(heavier, ptn)
+
+
+def test_lagrangian_ignores_differences_above_a_target():
+    # Faithfulness 0.95 vs 1.0 against a 0.9 target: ptn rewards the gap, the hinge leaves only readability.
+    group = {"readability": np.array([0.8, 0.6, 0.4]), "faithfulness": np.array([0.95, 1.0, 0.92])}
+    targets = {"faithfulness": 0.9}
+    readability = group["readability"]
+    expected = (readability - readability.mean()) / sample_std(readability)
+    assert np.array_equal(combined_rewards(group, "lagrangian", {"faithfulness": 5.0}, targets), expected)
+    assert not np.allclose(combined_rewards(group, "ptn", {}, {}), expected)
 
 
 def test_calibration_raises_faithfulness_until_the_greedy_pick_is_faithful():
-    # In both groups candidate 0 is readable but below the target and candidate 1 is faithful: ptn picks 0, and
-    # the faithfulness weight that flips each group to 1 lies between 1.0 and the next grid point, 1.2585.
+    # In both groups candidate 0 is readable but below the target and candidate 1 is faithful: ptn picks 0. With
+    # faithfulness clipped at 0.8, the weight that flips both groups to 1 lies between 1.5838 and 1.9932 (about 1.78).
     groups = [
         {"readability": np.array([0.9, 0.6, 0.2]), "faithfulness": np.array([0.7, 0.9, 0.4])},
         {"readability": np.array([0.9, 0.5, 0.3]), "faithfulness": np.array([0.6, 0.95, 0.3])},
@@ -88,7 +107,7 @@ def test_calibration_raises_faithfulness_until_the_greedy_pick_is_faithful():
     targets = {"faithfulness": 0.8}
     assert greedy_selection(groups, "ptn", {}, "readability", targets)["gated_objective"] == 0.0
     multipliers = calibrate_multipliers(groups, "readability", targets)
-    assert multipliers == {"faithfulness": 1.2585}
+    assert multipliers == {"faithfulness": 1.9932}
     chosen = greedy_selection(groups, "lagrangian", multipliers, "readability", targets)
     assert chosen["gated_objective"] == pytest.approx((0.6 + 0.5) / 2, abs=1e-12)
     assert chosen["constraints_met_share"] == 1.0
@@ -202,6 +221,7 @@ def test_main_writes_one_row_per_rankable_prompt_and_the_report(tmp_path):
         "zero_variance_share",
         "val_selection_base_mean",
         "val_selection",
+        "train_argmax_differs_from_fixed",
         "rows",
     }
     assert report["dropped"] == {"train": 3, "val": 1}
@@ -211,8 +231,26 @@ def test_main_writes_one_row_per_rankable_prompt_and_the_report(tmp_path):
     assert report["zero_variance_share"] == {"readability": 0.0, "faithfulness": 0.0, "policy": 1.0}
     assert set(report["multipliers"]) == {"faithfulness", "policy"}
     assert set(report["val_selection"]) == {"fixed", "ptn", "lagrangian"}
+    # p1: fixed picks s0 and ptn s1; with faithfulness clipped at 0.8, the lagrangian picks s0 below a weight of
+    # 1/sqrt(3) and s1 above it. p2: every arm picks s1.
+    lagrangian_differs = 0.0 if report["multipliers"]["faithfulness"] < 3**-0.5 else 0.5
+    assert report["train_argmax_differs_from_fixed"] == {"ptn": 0.5, "lagrangian": lagrangian_differs}
     base = report["val_selection_base_mean"]
     assert base["gated_objective"] == pytest.approx((0.6 + 0.5) / 5)
     assert base["constraints_met_share"] == pytest.approx(2 / 5)
     assert base["means"]["readability"] == pytest.approx((0.9 + 0.6 + 0.2 + 0.9 + 0.5) / 5)
     assert report["val_selection"]["lagrangian"]["gated_objective"] == pytest.approx((0.6 + 0.5) / 2)
+
+
+@pytest.mark.parametrize("source", ["items", "policy"])
+def test_a_candidate_scored_twice_raises(tmp_path, source):
+    items = [item("p1", 0, 0.9, 0.7), item("p1", 1, 0.6, 0.9)]
+    policy = [{"prompt_id": "p1", "sample": s, "policy": 0.9} for s in (0, 1)]
+    if source == "items":
+        items.append(item("p1", 1, 0.5, 0.8))
+    else:
+        policy.append({"prompt_id": "p1", "sample": 0, "policy": 0.1})
+    write_jsonl(tmp_path / "items.jsonl", items)
+    write_jsonl(tmp_path / "policy.jsonl", policy)
+    with pytest.raises(ValueError, match="repeats"):
+        load_groups([tmp_path / "items.jsonl"], tmp_path / "policy.jsonl", TERMS)
