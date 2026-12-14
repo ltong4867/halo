@@ -19,6 +19,8 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # wrong (key, model id, provider pin, parameters), and resending it would fail the same way.
 _RETRYABLE_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _ERROR_EXCERPT_CHARS = 300
+_RATE_LIMITED = 429
+_MAX_BACKOFF_SECONDS = 120.0
 
 
 class ScorerCallError(RuntimeError):
@@ -30,7 +32,9 @@ class ReplyFormatError(ValueError):
 
 
 class _RetryableCallError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, rate_limited: bool = False):
+        super().__init__(message)
+        self.rate_limited = rate_limited
 
 
 @dataclass(frozen=True)
@@ -74,8 +78,9 @@ class OpenRouterClient:
         api_key_env: str = "OPENROUTER_API_KEY",
         max_concurrency: int = 32,
         request_timeout: float = 60.0,
-        max_retries: int = 3,
+        max_retries: int = 6,
         backoff_seconds: float = 1.0,
+        rate_limit_backoff_seconds: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         """``transport`` replaces the network (tests pass an ``httpx.MockTransport``)."""
@@ -86,7 +91,13 @@ class OpenRouterClient:
             )
         if not provider_key(provider):
             raise ValueError(f"provider {provider!r} names no OpenRouter provider slug")
-        if max_concurrency < 1 or max_retries < 0 or request_timeout <= 0 or backoff_seconds < 0:
+        if (
+            max_concurrency < 1
+            or max_retries < 0
+            or request_timeout <= 0
+            or backoff_seconds < 0
+            or rate_limit_backoff_seconds < 0
+        ):
             raise ValueError(
                 f"max_concurrency must be >= 1, max_retries >= 0, request_timeout > 0 and backoff_seconds >= 0; got "
                 f"{max_concurrency}, {max_retries}, {request_timeout}, {backoff_seconds}"
@@ -101,6 +112,7 @@ class OpenRouterClient:
         self.request_timeout = request_timeout
         self.max_retries = max_retries
         self.backoff_seconds = backoff_seconds
+        self.rate_limit_backoff_seconds = rate_limit_backoff_seconds
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._transport = transport
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -121,9 +133,11 @@ class OpenRouterClient:
         }
         http, slots = self._session()
         failures: list[str] = []
+        rate_limited = False
         for attempt in range(self.max_retries + 1):
             if attempt:
-                await asyncio.sleep(self.backoff_seconds * 2 ** (attempt - 1) * random.uniform(0.5, 1.5))
+                base = self.rate_limit_backoff_seconds if rate_limited else self.backoff_seconds
+                await asyncio.sleep(min(base * 2 ** (attempt - 1), _MAX_BACKOFF_SECONDS) * random.uniform(0.5, 1.5))
             try:
                 # The deadline starts once a slot is held: queueing behind other calls is not this call's fault.
                 async with slots:
@@ -131,6 +145,7 @@ class OpenRouterClient:
                 text, provider = self._read_reply(response)
                 return ChatReply(parse(text), provider)
             except (_RetryableCallError, ReplyFormatError, httpx.TransportError, TimeoutError) as error:
+                rate_limited = isinstance(error, _RetryableCallError) and error.rate_limited
                 failures.append(f"{type(error).__name__}: {error}")
                 logger.warning(
                     "%s via %s: attempt %d/%d failed: %s",
@@ -169,7 +184,9 @@ class OpenRouterClient:
         excerpt = response.text[:_ERROR_EXCERPT_CHARS]
         if response.status_code != 200:
             if response.status_code in _RETRYABLE_STATUSES:
-                raise _RetryableCallError(f"HTTP {response.status_code}: {excerpt}")
+                raise _RetryableCallError(
+                    f"HTTP {response.status_code}: {excerpt}", rate_limited=response.status_code == _RATE_LIMITED
+                )
             raise ScorerCallError(
                 f"{self.model} via {self.provider}: HTTP {response.status_code} refused the request: {excerpt}. "
                 "Check the key, the model id and that the provider serves the model with these parameters."
@@ -183,7 +200,7 @@ class OpenRouterClient:
             # OpenRouter reports an upstream rate limit or outage inside a 200.
             code = error.get("code") if isinstance(error, dict) else None
             if code in _RETRYABLE_STATUSES:
-                raise _RetryableCallError(f"provider error {code}: {excerpt}")
+                raise _RetryableCallError(f"provider error {code}: {excerpt}", rate_limited=code == _RATE_LIMITED)
             raise ScorerCallError(f"{self.model} via {self.provider}: error in the reply: {excerpt}")
         provider = payload.get("provider")
         if not isinstance(provider, str) or provider_key(provider) != provider_key(self.provider):

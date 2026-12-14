@@ -63,12 +63,18 @@ class Reader:
         self.client = client
         self.max_tokens = max_tokens
 
-    async def answer(self, rewrite: str, questions: Sequence[str]) -> ChatReply[list[str]]:
-        """One answer per question, in order; :data:`NOT_STATED` where the rewrite does not say."""
+    async def answer(
+        self, rewrite: str, questions: Sequence[str], *, empty_means_not_stated: bool = False
+    ) -> ChatReply[list[str]]:
+        """One answer per question, in order; :data:`NOT_STATED` where the rewrite does not say. With
+        ``empty_means_not_stated`` an empty ``answers`` list reads as :data:`NOT_STATED` for every question: the
+        reader's reply to an empty document."""
         listed = "\n".join(f"{number}. {question}" for number, question in enumerate(questions, 1))
         user = f"<document>\n{_escape_document(rewrite)}\n</document>\n\nQuestions:\n{listed}"
 
         def parse(text: str) -> list[str]:
+            if empty_means_not_stated and first_json_object(text).get("answers") == []:
+                return [NOT_STATED] * len(questions)
             answers = _numbered_entries(text, "answers", "answer", len(questions))
             if not all(isinstance(value, str) for value in answers.values()):
                 raise ReplyFormatError("an answer is not a string")

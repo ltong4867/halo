@@ -38,7 +38,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 async def _answered_closed_book(reader: Reader, qa_path: Path) -> set[tuple[str, str]]:
     """``(doc_id, qid)`` of every pair the reader gets right from an empty document; a reader failure raises."""
     qa = load_qa(qa_path)
-    graded = await asyncio.gather(*(grade_answers(reader, pairs, "", "mdy") for pairs in qa.values()))
+    graded = await asyncio.gather(
+        *(grade_answers(reader, pairs, "", "mdy", empty_means_not_stated=True) for pairs in qa.values())
+    )
     return {
         (doc_id, detail.qid)
         for doc_id, (details, _) in zip(qa, graded, strict=True)

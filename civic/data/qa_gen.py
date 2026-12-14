@@ -24,7 +24,9 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 ANSWER_TYPES = ("date", "amount", "deadline", "condition", "contact", "other")
 MAX_PAIRS_PER_DOC = 10
 MIN_PAIRS_PER_DOC = 5
-RETRIES = 3
+RETRIES = 6
+RATE_LIMIT_BACKOFF_S = 10.0
+MAX_BACKOFF_S = 120.0
 REQUEST_TIMEOUT_S = 120.0
 VARIANTS = {
     "train": ("train_extract.txt", ("train", "val", "test"), "qa.jsonl"),
@@ -175,7 +177,9 @@ async def post_with_retries(client: httpx.AsyncClient, config: Config, payload: 
     last: Exception | None = None
     for attempt in range(RETRIES + 1):
         if attempt:
-            await asyncio.sleep(config.retry_base_s * 2 ** (attempt - 1) * random.uniform(0.5, 1.5))
+            rate_limited = isinstance(last, httpx.HTTPStatusError) and last.response.status_code == 429
+            base = RATE_LIMIT_BACKOFF_S if rate_limited else config.retry_base_s
+            await asyncio.sleep(min(base * 2 ** (attempt - 1), MAX_BACKOFF_S) * random.uniform(0.5, 1.5))
         try:
             response = await client.post(config.url, json=payload, headers=headers)
             response.raise_for_status()

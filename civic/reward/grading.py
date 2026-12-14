@@ -60,11 +60,19 @@ def match_by_rule(pair: QAPair, candidate: str, numeric_order: NumericDateOrder)
 
 
 async def grade_answers(
-    reader: Reader, pairs: Sequence[QAPair], rewrite: str, numeric_order: NumericDateOrder
+    reader: Reader,
+    pairs: Sequence[QAPair],
+    rewrite: str,
+    numeric_order: NumericDateOrder,
+    *,
+    empty_means_not_stated: bool = False,
 ) -> tuple[list[QADetail], str]:
-    """One detail per pair, in order, and the provider that served the reader. Raises
-    :class:`~civic.reward.openrouter.ScorerCallError` when a reader call fails past its retries."""
-    answered = await reader.answer(rewrite, [pair.question for pair in pairs])
+    """One detail per pair, in order, and the provider that served the reader; ``empty_means_not_stated`` as for
+    :meth:`Reader.answer`. Raises :class:`~civic.reward.openrouter.ScorerCallError` when a reader call fails past its
+    retries."""
+    answered = await reader.answer(
+        rewrite, [pair.question for pair in pairs], empty_means_not_stated=empty_means_not_stated
+    )
     verdicts = [match_by_rule(pair, answer, numeric_order) for pair, answer in zip(pairs, answered.value, strict=True)]
     undecided = [index for index, verdict in enumerate(verdicts) if verdict is None]
     same: dict[int, bool] = {}

@@ -46,6 +46,7 @@ def build_scorer(fake: FakeOpenRouter, *, provider: str = "deepinfra", max_retri
         provider,
         max_retries=max_retries,
         backoff_seconds=0.0,
+        rate_limit_backoff_seconds=0.0,
         transport=fake.transport(),
     )
     return Scorer({"doc1": PAIRS}, SOURCE_CHARS, Reader(client))
@@ -259,3 +260,52 @@ def test_closed_book_drops_answered_pairs_and_then_docs_left_under_five(tmp_path
     kept = [json.loads(line)["qid"] for line in (tmp_path / "out.jsonl").read_text().splitlines()]
     assert kept == ["q2", "q3", "q4", "q5", "q6"]
     assert "<document>\n\n</document>" in fake.requests[0]["messages"][1]["content"]
+
+
+def test_closed_book_reads_an_empty_answer_list_as_nothing_answered(tmp_path, monkeypatch):
+    # The reader declines every question of an empty document with {"answers": []}; every pair survives.
+    pairs = (*PAIRS, QAPair("doc1", "q5", "Which office runs the program?", "Office on Aging", "other"))
+    write_qa(tmp_path / "qa.jsonl", [qa_row(pair) for pair in pairs])
+    pq.write_table(pa.table({"doc_id": ["doc1"], "text_en": ["x" * 400]}), tmp_path / "docs.parquet")
+    fake = FakeOpenRouter(override=lambda index, body: chat_response('{"answers": []}', "DeepInfra"))
+    monkeypatch.setattr(
+        closed_book,
+        "OpenRouterClient",
+        lambda model, provider, **kwargs: OpenRouterClient(
+            model, provider, transport=fake.transport(), backoff_seconds=0.0, **kwargs
+        ),
+    )
+    out = tmp_path / "out.jsonl"
+    closed_book.main(
+        ["--qa", str(tmp_path / "qa.jsonl"), "--docs", str(tmp_path / "docs.parquet"), "--out", str(out)]
+        + ["--reader-model", "qwen/qwen3-32b", "--reader-provider", "deepinfra"]
+    )
+    assert [json.loads(line)["qid"] for line in out.read_text().splitlines()] == [pair.qid for pair in pairs]
+    assert len(fake.requests) == 1
+
+
+def test_scoring_still_rejects_an_empty_answer_list():
+    fake = FakeOpenRouter(override=lambda index, body: chat_response('{"answers": []}', "DeepInfra"))
+    result = score(build_scorer(fake, max_retries=1), "es", SPANISH_REWRITE)
+    assert result.invalid_reason is not None and "holds ids []" in result.invalid_reason
+
+
+def test_a_rate_limit_waits_on_the_longer_backoff(monkeypatch):
+    replies = iter([httpx.Response(429, text="slow down"), chat_response('{"answers": []}', "DeepInfra")])
+    fake = FakeOpenRouter(override=lambda index, body: next(replies))
+    slept: list[float] = []
+
+    async def record(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", record)
+    client = OpenRouterClient(
+        "qwen/qwen3-32b",
+        "deepinfra",
+        transport=fake.transport(),
+        backoff_seconds=0.001,
+        rate_limit_backoff_seconds=10.0,
+    )
+    reply = asyncio.run(client.chat([{"role": "user", "content": "hi"}], max_tokens=8, parse=str))
+    assert reply.value == '{"answers": []}'
+    assert len(slept) == 1 and 5.0 <= slept[0] <= 15.0
