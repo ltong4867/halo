@@ -1,12 +1,12 @@
 """Turns scored candidates into offline-GRPO datasets, one per way of combining the reward terms.
 
-``fixed`` sums the raw term scores. ``ptn`` centres each term on its group mean and divides it by the term's
-pooled within-group std before summing, so no term outweighs another by its spread alone. ``lagrangian`` is
-``ptn`` with each constraint term multiplied by a weight calibrated on val: the smallest weight on a log grid
-whose advantage-greedy choice (each group's highest-reward candidate) meets the term's target.
+``fixed`` sums the raw term scores. ``ptn`` standardizes each term within its prompt's group (sample std) before
+summing, so every term ranks the group on an equal footing. ``lagrangian`` is ``ptn`` with each constraint term
+weighted by a multiplier chosen on val to maximize the gated objective of each group's highest-reward candidate.
 """
 
 import argparse
+import itertools
 import json
 import logging
 import math
@@ -19,74 +19,132 @@ logger = logging.getLogger(__name__)
 
 ARMS = ("fixed", "ptn", "lagrangian")
 MULTIPLIER_GRID = tuple(float(x) for x in np.round(np.geomspace(0.2, 5.0, 15), 4))
-CALIBRATION_PASSES = 3
+MIN_CANDIDATES = 2
+ZERO_SPREAD = 1e-9
+TIE_DECIMALS = 12
 
 
-def pooled_within_group_std(groups: list[np.ndarray]) -> float:
-    """sqrt of the summed squared deviations from each group's mean over the summed (n - 1); 1.0 when it is 0."""
-    sq = sum(float(((g - g.mean()) ** 2).sum()) for g in groups if len(g) > 1)
-    dof = sum(len(g) - 1 for g in groups if len(g) > 1)
-    std = math.sqrt(sq / dof) if dof else 0.0
-    return std if std > 0 else 1.0
+def _spread(scores: np.ndarray) -> float:
+    return float(scores.std(ddof=1))
 
 
-def combined_rewards(
-    scores: dict[str, np.ndarray], arm: str, scales: dict[str, float], multipliers: dict[str, float]
-) -> np.ndarray:
-    """One group's reward per candidate under ``arm``; ``multipliers`` weight the terms (1.0 when absent)."""
+def term_advantages(scores: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Each term centred on the group mean and divided by its sample std within the group; a term whose std is at
+    most ``ZERO_SPREAD`` is all zeros. Raises ValueError for a group of fewer than ``MIN_CANDIDATES``."""
+    size = len(next(iter(scores.values())))
+    if size < MIN_CANDIDATES:
+        raise ValueError(f"a group needs at least {MIN_CANDIDATES} candidates to rank them, got {size}")
+    advantages = {}
+    for term, s in scores.items():
+        spread = _spread(s)
+        advantages[term] = (s - s.mean()) / spread if spread > ZERO_SPREAD else np.zeros_like(s)
+    return advantages
+
+
+def weighted_sum(advantages: dict[str, np.ndarray], multipliers: dict[str, float]) -> np.ndarray:
+    """Sum of the terms' advantages, each weighted by its multiplier (1.0 when absent)."""
+    return sum(multipliers.get(t, 1.0) * a for t, a in advantages.items())
+
+
+def combined_rewards(scores: dict[str, np.ndarray], arm: str, multipliers: dict[str, float]) -> np.ndarray:
+    """One group's reward per candidate under ``arm``; only ``lagrangian`` reads ``multipliers``."""
     if arm == "fixed":
         return sum(scores.values())
     if arm not in ("ptn", "lagrangian"):
         raise ValueError(f"unknown arm {arm!r}; expected one of {ARMS}")
-    weights = multipliers if arm == "lagrangian" else {}
-    return sum(weights.get(t, 1.0) * (s - s.mean()) / scales[t] for t, s in scores.items())
+    return weighted_sum(term_advantages(scores), multipliers if arm == "lagrangian" else {})
 
 
-def greedy_means(groups: list[dict[str, np.ndarray]], arm, scales, multipliers) -> dict[str, float]:
-    """Mean of every term over each group's highest-reward candidate (first on ties)."""
-    picks = [int(np.argmax(combined_rewards(g, arm, scales, multipliers))) for g in groups]
-    return {t: float(np.mean([g[t][i] for g, i in zip(groups, picks, strict=True)])) for t in groups[0]}
+def constraints_met(scores: dict[str, np.ndarray], targets: dict[str, float]) -> np.ndarray:
+    """Per candidate: every constraint term at or above its target."""
+    met = np.ones(len(next(iter(scores.values()))), dtype=bool)
+    for term, target in targets.items():
+        met &= scores[term] >= target
+    return met
 
 
-def calibrate_multipliers(groups, scales, targets: dict[str, float]) -> tuple[dict[str, float], bool]:
-    """Coordinate passes over the constraint terms: each takes the smallest grid weight meeting its target with
-    the others held, or the largest grid weight when none does. Returns the weights and whether all targets hold."""
-    multipliers = dict.fromkeys(targets, 1.0)
-    for _ in range(CALIBRATION_PASSES):
-        for term, target in targets.items():
-            for value in MULTIPLIER_GRID:
-                multipliers[term] = value
-                if greedy_means(groups, "lagrangian", scales, multipliers)[term] >= target:
-                    break
-    achieved = greedy_means(groups, "lagrangian", scales, multipliers)
-    return multipliers, all(achieved[t] >= target for t, target in targets.items())
+def selection_stats(chosen: dict[str, np.ndarray], objective: str, targets: dict[str, float]) -> dict:
+    """Over the chosen candidates: mean gated objective (the objective where every target is met, else 0), the
+    share meeting every target, and each term's mean."""
+    met = constraints_met(chosen, targets)
+    return {
+        "gated_objective": float(np.where(met, chosen[objective], 0.0).mean()),
+        "constraints_met_share": float(met.mean()),
+        "means": {t: float(s.mean()) for t, s in chosen.items()},
+    }
 
 
-def load_groups(items_paths: list[Path], policy_path: Path | None, terms: list[str]) -> pd.DataFrame:
-    """One row per (prompt_id, sample) with every term valid; invalid candidates are dropped, not zeroed."""
+def _picked(groups: list[dict[str, np.ndarray]], picks: list[int]) -> dict[str, np.ndarray]:
+    return {t: np.array([g[t][i] for g, i in zip(groups, picks, strict=True)]) for t in groups[0]}
+
+
+def greedy_selection(groups, arm: str, multipliers, objective: str, targets: dict[str, float]) -> dict:
+    """``selection_stats`` of each group's highest-reward candidate under ``arm`` (first on ties)."""
+    picks = [int(np.argmax(combined_rewards(g, arm, multipliers))) for g in groups]
+    return selection_stats(_picked(groups, picks), objective, targets)
+
+
+def calibrate_multipliers(groups, objective: str, targets: dict[str, float]) -> dict[str, float]:
+    """The constraint multipliers on the full ``MULTIPLIER_GRID`` product that maximize the gated objective of the
+    lagrangian greedy pick over ``groups``. Ties (to ``TIE_DECIMALS``) go to the smallest sum of |log multiplier|,
+    then to the lexicographically smallest multipliers."""
+    advantages = [term_advantages(g) for g in groups]
+
+    def rank(values: tuple[float, ...]) -> tuple:
+        multipliers = dict(zip(targets, values, strict=True))
+        picks = [int(np.argmax(weighted_sum(a, multipliers))) for a in advantages]
+        metric = selection_stats(_picked(groups, picks), objective, targets)["gated_objective"]
+        penalty = sum(abs(math.log(v)) for v in values)
+        return -round(metric, TIE_DECIMALS), round(penalty, TIE_DECIMALS), values
+
+    best = min(itertools.product(MULTIPLIER_GRID, repeat=len(targets)), key=rank)
+    return dict(zip(targets, best, strict=True))
+
+
+def zero_variance_share(groups: list[dict[str, np.ndarray]]) -> dict[str, float]:
+    """Per term, the share of groups whose sample std is at most ``ZERO_SPREAD`` (the term adds nothing to ptn)."""
+    return {t: float(np.mean([_spread(g[t]) <= ZERO_SPREAD for g in groups])) for t in groups[0]}
+
+
+def load_groups(items_paths: list[Path], policy_path: Path | None, terms: list[str]) -> tuple[pd.DataFrame, int]:
+    """One row per (prompt_id, sample) with every term valid, and the number of candidates dropped as invalid
+    (an ``invalid_reason``, or a null or missing term score); invalid candidates are dropped, not zeroed."""
     items = pd.concat([pd.read_json(p, lines=True) for p in items_paths], ignore_index=True)
-    items = items[items["invalid_reason"].isna()].drop(columns=["policy"], errors="ignore")
+    items = items.drop(columns=["policy"], errors="ignore")
     if policy_path is not None:
         policy = pd.read_json(policy_path, lines=True)[["prompt_id", "sample", "policy"]]
-        items = items.merge(policy, on=["prompt_id", "sample"], how="inner")
-    items = items.dropna(subset=terms)
-    return items.drop_duplicates(["prompt_id", "sample"])
+        items = items.merge(policy.drop_duplicates(["prompt_id", "sample"]), on=["prompt_id", "sample"], how="left")
+    invalid = items["invalid_reason"].notna() | items[terms].isna().any(axis=1)
+    return items[~invalid].drop_duplicates(["prompt_id", "sample"]), int(invalid.sum())
 
 
-def group_arrays(frame: pd.DataFrame, terms: list[str]) -> list[dict[str, np.ndarray]]:
-    return [{t: g[t].to_numpy(dtype=float) for t in terms} for _, g in frame.groupby("prompt_id", sort=True)]
+def group_arrays(frame: pd.DataFrame, terms: list[str], split: str) -> list[dict[str, np.ndarray]]:
+    """Each term's scores per prompt (by prompt_id, candidates by sample), for prompts with at least
+    ``MIN_CANDIDATES`` candidates. Raises ValueError when ``split`` has no such prompt."""
+    groups = [
+        {t: g.sort_values("sample")[t].to_numpy(dtype=float) for t in terms}
+        for _, g in frame.groupby("prompt_id", sort=True)
+        if len(g) >= MIN_CANDIDATES
+    ]
+    if not groups:
+        raise ValueError(
+            f"{split} has no prompt with at least {MIN_CANDIDATES} valid candidates, so no group can be ranked; "
+            "check its invalid_reason and term scores"
+        )
+    return groups
 
 
-def write_offline_grpo(frame: pd.DataFrame, prompts: pd.DataFrame, terms, arm, scales, multipliers, path: Path):
-    """Rows of prompt, completions and rewards, one per prompt with at least two valid candidates."""
+def write_offline_grpo(frame: pd.DataFrame, prompts: pd.DataFrame, terms, arm, multipliers, path: Path) -> int:
+    """Rows of prompt, completions and rewards (ordered by sample), one per prompt with at least
+    ``MIN_CANDIDATES`` valid candidates; returns the row count."""
     messages = prompts.set_index("prompt_id")["messages"]
     rows = 0
     with path.open("w") as out:
         for prompt_id, g in frame.groupby("prompt_id", sort=True):
-            if len(g) < 2:
+            if len(g) < MIN_CANDIDATES:
                 continue
             g = g.sort_values("sample")
-            rewards = combined_rewards({t: g[t].to_numpy(dtype=float) for t in terms}, arm, scales, multipliers)
+            rewards = combined_rewards({t: g[t].to_numpy(dtype=float) for t in terms}, arm, multipliers)
             row = {
                 "prompt_id": prompt_id,
                 "prompt": [dict(m) for m in messages[prompt_id]],
@@ -119,28 +177,34 @@ def main(argv: list[str] | None = None) -> None:
 
     targets = dict(args.constraint)
     terms = [args.objective, *targets]
-    train = load_groups(args.train_items, args.policy, terms)
-    val = load_groups(args.val_items, args.policy, terms)
-    train_groups, val_groups = group_arrays(train, terms), group_arrays(val, terms)
-    scales = {t: pooled_within_group_std([g[t] for g in train_groups]) for t in terms}
-    multipliers, feasible = calibrate_multipliers(val_groups, scales, targets)
+    train, train_dropped = load_groups(args.train_items, args.policy, terms)
+    val, val_dropped = load_groups(args.val_items, args.policy, terms)
+    train_groups, val_groups = group_arrays(train, terms, "train"), group_arrays(val, terms, "val")
+    multipliers = calibrate_multipliers(val_groups, args.objective, targets)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     prompts = pd.read_parquet(args.prompts)
+    all_val = {t: np.concatenate([g[t] for g in val_groups]) for t in terms}
     report = {
         "terms": terms,
         "targets": targets,
-        "pooled_std": scales,
         "multipliers": multipliers,
-        "targets_met_on_val": feasible,
-        "val_mean_all_candidates": {t: float(val[t].mean()) for t in terms},
-        "val_greedy_means": {arm: greedy_means(val_groups, arm, scales, multipliers) for arm in ARMS},
-        "candidates": {"train": len(train), "val": len(val)},
+        "candidates": {
+            "train": sum(len(g[args.objective]) for g in train_groups),
+            "val": len(all_val[args.objective]),
+        },
+        "groups": {"train": len(train_groups), "val": len(val_groups)},
+        "dropped": {"train": train_dropped, "val": val_dropped},
+        "zero_variance_share": zero_variance_share(train_groups),
+        "val_selection_base_mean": selection_stats(all_val, args.objective, targets),
+        "val_selection": {
+            arm: greedy_selection(val_groups, arm, multipliers, args.objective, targets) for arm in ARMS
+        },
         "rows": {},
     }
     for arm in ARMS:
         path = args.out_dir / f"offline_grpo_{arm}.jsonl"
-        report["rows"][arm] = write_offline_grpo(train, prompts, terms, arm, scales, multipliers, path)
+        report["rows"][arm] = write_offline_grpo(train, prompts, terms, arm, multipliers, path)
     (args.out_dir / "calibration.json").write_text(json.dumps(report, indent=2) + "\n")
     logger.info(json.dumps(report, indent=2))
 
