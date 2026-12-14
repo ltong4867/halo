@@ -92,9 +92,11 @@ def train(config: str, overrides: list[str], dataset: str, dataset_sha256: str |
     if not checkpoints:
         raise RuntimeError(f"training saved no checkpoint under {output_dir}: set save_strategy to steps")
     adapter = str(checkpoints[-1].relative_to(REPO))
+    # Halo refuses a vllm export of a Gemma 4 adapter on decode speed alone (adapter sync); the directory it writes
+    # does not depend on the backend, so the sglang export is the one vLLM loads for an offline eval.
     export = [
         sys.executable, "scripts/after_training/export_engine_adapter.py",
-        "--adapter_dir", adapter, "--output_dir", f"{output_dir}/engine", "--rollout_backend", "vllm",
+        "--adapter_dir", adapter, "--output_dir", f"{output_dir}/engine", "--rollout_backend", "sglang",
     ]  # fmt: skip
     export_code = _run_logged(export, log_dir / "export.log")
     volume.commit()
@@ -166,21 +168,25 @@ def generate(
 
 
 @app.local_entrypoint()
-def smoke(steps: int = 3) -> None:
-    """Download, a few training steps on the fixed arm's dataset, export, and two test generations, all under a
-    fresh `outputs/civic/smoke/<unix time>` directory."""
+def smoke(steps: int = 3, learning_rate: float = 0.0, limit: int = 2) -> None:
+    """Download, a few training steps on the fixed arm's dataset (at `learning_rate` when set), export, and `limit`
+    greedy test generations from base and the adapter, all under a fresh `outputs/civic/smoke/<unix time>`
+    directory. Raises when the export fails."""
     logging.basicConfig(level=logging.INFO)
     logger.info("snapshot: %s", download.remote())
     smoke_dir = f"outputs/civic/smoke/{int(time.time())}"
     logger.info("smoke dir: %s", smoke_dir)
     result = train.remote(
         "configs/civic/offline_fixed.yaml",
-        [f"--max_steps={steps}", f"--output_dir={smoke_dir}/fixed"],
+        [f"--max_steps={steps}", f"--output_dir={smoke_dir}/fixed"]
+        + ([f"--learning_rate={learning_rate}"] if learning_rate > 0 else []),
         "outputs/civic/data/offline_grpo_fixed.jsonl",
         None,
     )
     logger.info("train: %s", result)
-    adapters = {"smoke": f"{smoke_dir}/fixed/engine"} if result["export_exit_code"] == 0 else {}
+    if result["export_exit_code"]:
+        raise RuntimeError(f"adapter export failed; see {smoke_dir}/fixed_logs/export.log in the volume")
+    adapters = {"smoke": f"{smoke_dir}/fixed/engine"}
     logger.info(
         "generate: %s",
         generate.remote(
@@ -189,7 +195,7 @@ def smoke(steps: int = 3) -> None:
             "outputs/civic/data/civic_docs.parquet",
             "test",
             f"{smoke_dir}/gen",
-            2,
+            limit,
         ),
     )
 
