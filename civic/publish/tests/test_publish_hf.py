@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from civic.publish import publish_hf
-from civic.publish.publish_hf import Kind, build_card, main, parse_fills, publish, validate_folder
+from civic.publish.publish_hf import CardKind, Kind, build_card, main, parse_fills, publish, validate_folder
 
 MODEL_FILLS = {
     "arm": "grpo-base",
@@ -29,8 +29,9 @@ def _first_body_line(card: str) -> str:
     raise AssertionError("card body is empty")
 
 
-def test_card_templates_keys_match_kind_literal():
-    assert set(publish_hf.CARD_TEMPLATES) == set(get_args(Kind))
+def test_card_templates_keys_match_card_kind_literal():
+    assert set(publish_hf.CARD_TEMPLATES) == set(get_args(CardKind))
+    assert set(publish_hf.CARD_TEMPLATES) | {"space"} == set(get_args(Kind))
 
 
 def test_unfilled_placeholders_raise_with_all_missing_keys(tmp_path: Path):
@@ -157,3 +158,65 @@ def test_filled_value_with_braces_appears_verbatim():
     table = "| col | note |\n|---|---|\n| {x} | }} |"
     card = build_card("model", {**MODEL_FILLS, "results_table": table})
     assert table in card
+
+
+@pytest.mark.parametrize("missing_file", ["index.html", "README.md"])
+def test_space_dry_run_missing_required_file_raises(tmp_path: Path, missing_file: str):
+    if missing_file != "README.md":
+        (tmp_path / "README.md").write_text("---\nsdk: static\n---\n\n# Results\n", encoding="utf-8")
+    if missing_file != "index.html":
+        (tmp_path / "index.html").write_text("<html><body>ok</body></html>", encoding="utf-8")
+    with patch.object(publish_hf, "HfApi") as mock_api_cls, pytest.raises(ValueError, match=missing_file):
+        publish(kind="space", repo_id="owner/civic-space", folder=tmp_path, fills={}, dry_run=True)
+    mock_api_cls.assert_not_called()
+
+
+def test_space_dry_run_lists_files_and_makes_no_network_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    readme_text = "---\ntitle: Civic Space\nsdk: static\npinned: false\ntags: [halo-competition]\n---\n\nBody\n"
+    (tmp_path / "README.md").write_text(readme_text, encoding="utf-8")
+    (tmp_path / "index.html").write_text("<!DOCTYPE html><html><body>Hi</body></html>", encoding="utf-8")
+    argv = ["--kind=space", "--repo-id=owner/civic-space", f"--folder={tmp_path}", "--dry-run"]
+    with patch.object(publish_hf, "HfApi") as mock_api_cls:
+        main(argv)
+    mock_api_cls.assert_not_called()
+    out = capsys.readouterr().out
+    for expected in ("owner/civic-space (space)", "Visibility: private", "README.md", "index.html", "sdk: static"):
+        assert expected in out
+
+
+@pytest.mark.parametrize(("public", "expected_private"), [(False, True), (True, False)])
+def test_space_upload_creates_static_space_and_uploads_folder_as_is(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    public: bool,
+    expected_private: bool,
+):
+    monkeypatch.setenv("HF_TOKEN", "hf_space_secret_token")
+    readme_text = "---\nsdk: static\n---\n\nSpace body\n"
+    (tmp_path / "README.md").write_text(readme_text, encoding="utf-8")
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    mock_api = MagicMock()
+    with patch.object(publish_hf, "HfApi", return_value=mock_api) as mock_api_cls:
+        returned = publish(kind="space", repo_id="owner/civic-space", folder=tmp_path, fills={}, public=public)
+    assert returned == readme_text
+    mock_api_cls.assert_called_once_with(token="hf_space_secret_token")
+    mock_api.create_repo.assert_called_once_with(
+        repo_id="owner/civic-space",
+        repo_type="space",
+        space_sdk="static",
+        private=expected_private,
+        exist_ok=True,
+    )
+    mock_api.upload_folder.assert_called_once_with(
+        repo_id="owner/civic-space", repo_type="space", folder_path=str(tmp_path)
+    )
+    mock_api.upload_file.assert_not_called()
+
+
+def test_space_rejects_fill_values(tmp_path: Path):
+    (tmp_path / "README.md").write_text("---\nsdk: static\n---\n", encoding="utf-8")
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    with patch.object(publish_hf, "HfApi") as mock_api_cls, pytest.raises(ValueError, match="--fill"):
+        publish(kind="space", repo_id="owner/civic-space", folder=tmp_path, fills={"code_url": "x"}, dry_run=True)
+    mock_api_cls.assert_not_called()

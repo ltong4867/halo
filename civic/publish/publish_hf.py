@@ -1,7 +1,8 @@
-"""Publish a trained LoRA adapter or dataset folder to Hugging Face with a filled card.
+"""Publish a trained LoRA adapter, dataset, or static Space folder to Hugging Face.
 
 Run as ``python -m civic.publish.publish_hf``. Validates the folder against secret files and
-size limits, renders the card from ``--fill`` values, and uploads via ``HfApi``.
+size limits, renders the card from ``--fill`` values (or uses the folder's ``README.md`` for
+static Spaces), and uploads via ``HfApi``.
 """
 
 from __future__ import annotations
@@ -18,11 +19,13 @@ from typing import Literal, get_args
 from huggingface_hub import HfApi
 from huggingface_hub.utils import validate_repo_id as hf_validate_repo_id
 
-Kind = Literal["model", "dataset"]
+CardKind = Literal["model", "dataset"]
+Kind = Literal["model", "dataset", "space"]
 
 TOKEN_ENV_VAR = "HF_TOKEN"
 MAX_FILE_BYTES = 20 * 10**9
 FORBIDDEN_FILE_PATTERNS: tuple[str, ...] = (".env*", "*.key", "*.pem", "id_rsa*")
+SPACE_REQUIRED_FILES: tuple[str, ...] = ("README.md", "index.html")
 
 MODEL_CARD = """\
 ---
@@ -94,7 +97,7 @@ This dataset is a submission for the White Circle Halo Competition.
 {code_url}
 """
 
-CARD_TEMPLATES: dict[Kind, str] = {"model": MODEL_CARD, "dataset": DATASET_CARD}
+CARD_TEMPLATES: dict[CardKind, str] = {"model": MODEL_CARD, "dataset": DATASET_CARD}
 
 
 def validate_repo_id(repo_id: str) -> str:
@@ -122,7 +125,7 @@ def parse_fills(entries: Sequence[str]) -> dict[str, str]:
     return fills
 
 
-def build_card(kind: Kind, fills: Mapping[str, str]) -> str:
+def build_card(kind: CardKind, fills: Mapping[str, str]) -> str:
     """Fill the card template for ``kind`` with ``str.format_map``. Raises ``ValueError`` on missing or unknown keys."""
     template = CARD_TEMPLATES[kind]
     required = {field for _, field, _, _ in string.Formatter().parse(template) if field is not None}
@@ -155,6 +158,15 @@ def validate_folder(folder: Path, max_file_bytes: int = MAX_FILE_BYTES) -> list[
             raise ValueError(f"refusing upload: {rel} is {size} bytes, exceeding limit {max_file_bytes}")
         files.append(rel)
     return files
+
+
+def validate_space_folder(folder: Path, files: Sequence[Path]) -> str:
+    """Require ``README.md`` and ``index.html`` at the root of ``folder`` and return ``README.md`` text."""
+    present = {path.as_posix() for path in files}
+    missing = [name for name in SPACE_REQUIRED_FILES if name not in present]
+    if missing:
+        raise ValueError(f"space upload folder {folder} is missing required files: {', '.join(missing)}")
+    return (folder / "README.md").read_text(encoding="utf-8")
 
 
 def require_hf_token() -> str:
@@ -190,24 +202,35 @@ def publish(
     public: bool = False,
     dry_run: bool = False,
 ) -> str:
-    """Validate inputs, render the card, and upload to Hugging Face (or return the dry-run report)."""
+    """Validate inputs, render or read the card, and upload to Hugging Face (or return the dry-run report)."""
     validate_repo_id(repo_id)
     files = validate_folder(folder)
-    card = build_card(kind, fills)
+    if kind == "space":
+        if fills:
+            raise ValueError("space uploads use the folder's README.md and do not accept --fill values")
+        card = validate_space_folder(folder, files)
+    else:
+        card = build_card(kind, fills)
 
     if dry_run:
         return build_dry_run_report(kind=kind, repo_id=repo_id, public=public, files=files, card=card)
 
     token = require_hf_token()
     api = HfApi(token=token)
-    api.create_repo(repo_id=repo_id, repo_type=kind, private=not public, exist_ok=True)
-    api.upload_folder(repo_id=repo_id, repo_type=kind, folder_path=str(folder), ignore_patterns=["README.md"])
-    api.upload_file(path_or_fileobj=card.encode("utf-8"), path_in_repo="README.md", repo_id=repo_id, repo_type=kind)
+    if kind == "space":
+        api.create_repo(repo_id=repo_id, repo_type="space", space_sdk="static", private=not public, exist_ok=True)
+        api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=str(folder))
+    else:
+        api.create_repo(repo_id=repo_id, repo_type=kind, private=not public, exist_ok=True)
+        api.upload_folder(repo_id=repo_id, repo_type=kind, folder_path=str(folder), ignore_patterns=["README.md"])
+        api.upload_file(
+            path_or_fileobj=card.encode("utf-8"), path_in_repo="README.md", repo_id=repo_id, repo_type=kind
+        )
     return card
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for publishing a model or dataset to Hugging Face."""
+    """Parse CLI arguments for publishing a model, dataset, or static Space to Hugging Face."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kind", required=True, choices=get_args(Kind))
     parser.add_argument("--repo-id", required=True, help="Hugging Face repo ID (OWNER/NAME)")
