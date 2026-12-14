@@ -118,6 +118,15 @@ def add_constraint_columns(merged: pd.DataFrame, tf: float, tp: float) -> pd.Dat
     return merged.assign(constraints_met=met, primary=primary)
 
 
+def common_prompt_ids(runs: dict[str, pd.DataFrame]) -> set[str]:
+    """Prompt ids for which every run holds at least one valid item. Raises ``ValueError`` if there are none."""
+    per_run = [set(valid_items(merged)["prompt_id"]) for merged in runs.values()]
+    common = set.intersection(*per_run)
+    if not common:
+        raise ValueError(f"no prompt has a valid item in every run {sorted(runs)}")
+    return common
+
+
 def read_judge_model(run_dir: Path) -> str:
     """The judge model recorded by ``run_eval`` in ``run_meta.json``, or an empty string when there is none."""
     path = run_dir / "run_meta.json"
@@ -163,19 +172,27 @@ def main(argv: list[str] | None = None) -> None:
     comparisons += parse_pairs(args.pair, set(run_dirs))
     tf, tp = args.target_faithfulness, args.target_policy
 
-    runs, summaries, counts = {}, [], {}
+    runs, counts = {}, {}
     for name, run_dir in run_dirs.items():
         items = read_jsonl(run_dir / "items.jsonl", name, "items", [*KEYS, "invalid_reason"])
         policy = read_jsonl(policy_paths[name], name, "policy", [*KEYS, "policy"])
         runs[name] = merge_policy(items, policy, name)
-        summaries.append(
-            aggregate_cells(runs[name], tf, tp, POLICY_CHECKED, model=name, judge_model=read_judge_model(run_dir))
-        )
         counts[name] = {
             "items": len(runs[name]),
             "valid": len(valid_items(runs[name])),
             "policy_unscored": int((runs[name]["invalid_reason"] == POLICY_UNSCORED).sum()),
         }
+    common = common_prompt_ids(runs)
+    restricted = {}
+    for name, merged in runs.items():
+        in_common = merged["prompt_id"].isin(common)
+        counts[name]["excluded_prompts"] = int(merged.loc[~in_common, "prompt_id"].nunique())
+        runs[name] = merged.assign(in_common_set=in_common)
+        restricted[name] = merged[in_common]
+    summaries = [
+        aggregate_cells(restricted[name], tf, tp, POLICY_CHECKED, model=name, judge_model=read_judge_model(run_dir))
+        for name, run_dir in run_dirs.items()
+    ]
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -184,7 +201,7 @@ def main(argv: list[str] | None = None) -> None:
             out / f"items_{name}.jsonl", orient="records", lines=True, force_ascii=False
         )
     pd.concat(summaries, ignore_index=True)[SUMMARY_COLUMNS].to_csv(out / "summary.csv", index=False)
-    build_compare_table(runs, comparisons, tf, tp).to_csv(out / "compare.csv", index=False)
+    build_compare_table(restricted, comparisons, tf, tp).to_csv(out / "compare.csv", index=False)
     meta = {
         "target_faithfulness": tf,
         "target_policy": tp,
@@ -192,11 +209,20 @@ def main(argv: list[str] | None = None) -> None:
         "baseline": args.baseline,
         "pairs": [list(pair) for pair in comparisons],
         "inputs": {name: {"run": str(run_dirs[name]), "policy": str(policy_paths[name])} for name in run_dirs},
+        "common_prompts": len(common),
         "counts": counts,
     }
     (out / "finalize_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     for name, count in counts.items():
-        logger.info("%s: %d items, %d valid, %d policy unscored", name, *list(count.values()))
+        logger.info(
+            "%s: %d items, %d valid, %d policy unscored, %d prompts outside the common set of %d",
+            name,
+            count["items"],
+            count["valid"],
+            count["policy_unscored"],
+            count["excluded_prompts"],
+            len(common),
+        )
     logger.info("wrote %s", out)
 
 

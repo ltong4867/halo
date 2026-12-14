@@ -11,15 +11,16 @@ import pytest
 
 from civic.eval import generate, run_eval
 from civic.eval.generate import normalize_provider
-from civic.eval.metrics import aggregate_cells, compare_runs, constraints_met, paired_bootstrap, primary_scores
+from civic.eval.metrics import aggregate_cells, compare_runs, constraints_met, paired_cluster_bootstrap, primary_scores
 from civic.eval.run_eval import parse_verdicts, score_item
 
 TARGET_F, TARGET_P = 0.90, 0.98
 
 
-def item(prompt_id, lang, jurisdiction, faithfulness, readability, policy=1.0, invalid=None):
+def item(prompt_id, lang, jurisdiction, faithfulness, readability, policy=1.0, invalid=None, doc_id=None):
     return {
         "prompt_id": prompt_id,
+        "doc_id": doc_id or prompt_id,
         "target_lang": lang,
         "jurisdiction": jurisdiction,
         "faithfulness": faithfulness,
@@ -118,33 +119,81 @@ def test_all_invalid_cell_reports_zero_n_and_nan_means():
     assert np.isnan(row["primary_metric"])
 
 
+def singleton_clusters(diffs):
+    return np.arange(len(diffs))
+
+
 def test_bootstrap_ci_excludes_zero_for_consistent_gain():
-    mean, low, high = paired_bootstrap(np.full(20, 1.0))
-    assert (mean, low, high) == (1.0, 1.0, 1.0)
-    mean, low, high = paired_bootstrap(np.array([0.5, 0.6, 0.4, 0.7, 0.5, 0.6, 0.5, 0.4, 0.6, 0.5]))
+    diffs = np.full(20, 1.0)
+    assert paired_cluster_bootstrap(diffs, singleton_clusters(diffs)) == (1.0, 1.0, 1.0)
+    diffs = np.array([0.5, 0.6, 0.4, 0.7, 0.5, 0.6, 0.5, 0.4, 0.6, 0.5])
+    mean, low, _ = paired_cluster_bootstrap(diffs, singleton_clusters(diffs))
     assert mean == pytest.approx(0.53)
     assert low > 0
 
 
 def test_bootstrap_ci_includes_zero_for_symmetric_noise():
-    mean, low, high = paired_bootstrap(np.array([1.0, -1.0] * 10))
+    diffs = np.array([1.0, -1.0] * 10)
+    mean, low, high = paired_cluster_bootstrap(diffs, singleton_clusters(diffs))
     assert mean == 0.0
     assert low < 0 < high
 
 
 def test_bootstrap_interval_width_matches_theory():
-    # Ten 0s and ten 1s: standard error sqrt(0.25 / 20) = 0.112, so the 95% interval is about 0.5 +- 0.22.
-    mean, low, high = paired_bootstrap(np.array([0.0] * 10 + [1.0] * 10))
+    # Ten 0s and ten 1s as singleton clusters: standard error 0.112, so the 95% interval is about 0.5 +- 0.22.
+    diffs = np.array([0.0] * 10 + [1.0] * 10)
+    mean, low, high = paired_cluster_bootstrap(diffs, singleton_clusters(diffs))
     assert mean == 0.5
     assert 0.25 < low < 0.31
     assert 0.69 < high < 0.75
 
 
+def test_cluster_bootstrap_is_wider_than_the_prompt_level_one_when_pairs_share_a_cluster():
+    # Four pages whose two prompts are identical (two at 0, two at 1): all four drawn pages land on 0 with
+    # probability 1/16, so the cluster interval spans [0, 1], while eight independent prompts do so with 1/256.
+    diffs = np.array([0.0] * 4 + [1.0] * 4)
+    pages = np.array(["a", "a", "b", "b", "c", "c", "d", "d"])
+    mean, low, high = paired_cluster_bootstrap(diffs, pages, n_resamples=4000)
+    assert mean == 0.5
+    assert (low, high) == (0.0, 1.0)
+    _, prompt_low, prompt_high = paired_cluster_bootstrap(diffs, singleton_clusters(diffs), n_resamples=4000)
+    assert 0.0 < prompt_low < prompt_high < 1.0
+
+
+def test_cluster_bootstrap_point_estimate_is_the_plain_mean_for_unequal_clusters():
+    diffs = np.array([0.1, 0.2, 0.3, 0.9])
+    mean, low, high = paired_cluster_bootstrap(diffs, np.array(["a", "a", "a", "b"]))
+    assert mean == pytest.approx(diffs.mean())
+    assert low < mean < high
+
+
 def test_bootstrap_is_seeded_and_empty_input_is_nan():
-    diffs = np.array([0.3, -0.1, 0.5, 0.0, 0.2])
-    assert paired_bootstrap(diffs, seed=1) == paired_bootstrap(diffs, seed=1)
-    assert paired_bootstrap(diffs, seed=1) != paired_bootstrap(diffs, seed=2)
-    assert all(np.isnan(paired_bootstrap(np.array([]))))
+    diffs = np.array([0.3, -0.1, 0.5, 0.0, 0.2, 0.9, -0.4, 0.15])
+    clusters = np.array([0, 0, 1, 1, 2, 3, 4, 4])
+    assert paired_cluster_bootstrap(diffs, clusters, seed=1) == paired_cluster_bootstrap(diffs, clusters, seed=1)
+    assert paired_cluster_bootstrap(diffs, clusters, seed=1) != paired_cluster_bootstrap(diffs, clusters, seed=2)
+    assert all(np.isnan(paired_cluster_bootstrap(np.array([]), np.array([]))))
+
+
+def test_cluster_bootstrap_rejects_mismatched_lengths():
+    with pytest.raises(ValueError, match="cluster labels"):
+        paired_cluster_bootstrap(np.array([1.0, 2.0]), np.array([0]))
+
+
+def test_compare_runs_counts_distinct_pages_per_cell():
+    candidate, baseline = [], []
+    for i in range(6):
+        for lang in ("es", "zh"):
+            candidate.append(item(f"p{i}{lang}", lang, "federal", 1.0, 1.0, doc_id=f"d{i // 2}"))
+            baseline.append(item(f"p{i}{lang}", lang, "federal", 1.0, 0.5, doc_id=f"d{i // 2}"))
+    result = compare_runs(frame(candidate), frame(baseline), TARGET_F, TARGET_P, True).set_index(
+        ["target_lang", "jurisdiction"]
+    )
+    assert result.loc[("es", "federal"), "n_paired"] == 6
+    assert result.loc[("es", "federal"), "n_clusters"] == 3
+    assert result.loc[("zh", "federal"), "n_clusters"] == 3
+    assert (result.loc[("all", "all"), "n_paired"], result.loc[("all", "all"), "n_clusters"]) == (12, 3)
+    assert list(result.columns).index("n_clusters") == list(result.columns).index("n_paired") + 1
 
 
 def test_compare_runs_pairs_by_prompt_and_applies_constraints():
@@ -165,6 +214,7 @@ def test_compare_runs_pairs_by_prompt_and_applies_constraints():
     )
     es = result.loc[("es", "federal")]
     assert es["n_paired"] == 10
+    assert es["n_clusters"] == 10
     assert (es["difference"], es["ci_low"], es["ci_high"]) == (pytest.approx(0.6),) * 3
     zh = result.loc[("zh", "maryland")]
     assert zh["difference"] == pytest.approx(0.0)

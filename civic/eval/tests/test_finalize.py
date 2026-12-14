@@ -30,6 +30,7 @@ def build_items(rows):
     return [
         {
             "prompt_id": prompt_id,
+            "doc_id": f"doc_{prompt_id}",
             "sample": 0,
             "target_lang": lang,
             "jurisdiction": jurisdiction,
@@ -92,11 +93,12 @@ def test_valid_item_without_policy_is_invalid_and_leaves_the_summary(tmp_path):
     assert merged.loc["p4", "invalid_reason"] == POLICY_UNSCORED
     assert merged["invalid_reason"].drop("p4").isna().all()
     overall = pd.read_csv(out / "summary.csv").query("target_lang == 'all'").iloc[0]
-    assert (overall["n"], overall["invalid"]) == (3, 1)
+    assert (overall["n"], overall["invalid"]) == (3, 0)
     assert json.loads((out / "finalize_meta.json").read_text())["counts"]["base"] == {
         "items": 4,
         "valid": 3,
         "policy_unscored": 1,
+        "excluded_prompts": 1,
     }
 
 
@@ -183,3 +185,39 @@ def test_integer_policy_scores_are_accepted(tmp_path):
     items = pd.read_json(out / "items_base.jsonl", lines=True).set_index("prompt_id")
     assert items.loc["p2", "policy"] == 0
     assert items["invalid_reason"].isna().all()
+
+
+def test_common_prompt_set_restricts_every_run(tmp_path):
+    invalid_b = build_items(FT_ROWS)
+    invalid_b[2]["invalid_reason"] = "judge failed"
+    invalid_b[2]["faithfulness"] = None
+    runs = {
+        "a": write_run(tmp_path, "a", build_items(BASE_ROWS), BASE_POLICY),
+        "b": write_run(tmp_path, "b", invalid_b, FT_POLICY),
+        "c": write_run(tmp_path, "c", build_items(FT_ROWS), FT_POLICY),
+    }
+    out = run_main(tmp_path, runs, ["--baseline", "a"])
+    summary = pd.read_csv(out / "summary.csv", keep_default_na=False)
+    overall = summary[summary["target_lang"] == "all"].set_index("model")
+    assert overall["n"].to_dict() == {"a": 3, "b": 3, "c": 3}
+    compare = pd.read_csv(out / "compare.csv")
+    assert compare[(compare["target_lang"] == "all")]["n_paired"].tolist() == [3, 3]
+    assert compare[(compare["target_lang"] == "all")]["n_clusters"].tolist() == [3, 3]
+    items_b = pd.read_json(out / "items_b.jsonl", lines=True).set_index("prompt_id")
+    assert "p3" in items_b.index
+    assert items_b["in_common_set"].to_dict() == {"p1": True, "p2": True, "p3": False, "p4": True}
+    items_a = pd.read_json(out / "items_a.jsonl", lines=True).set_index("prompt_id")
+    assert items_a["in_common_set"].to_dict() == {"p1": True, "p2": True, "p3": False, "p4": True}
+    meta = json.loads((out / "finalize_meta.json").read_text())
+    assert meta["common_prompts"] == 3
+    assert {name: meta["counts"][name]["excluded_prompts"] for name in "abc"} == {"a": 1, "b": 1, "c": 1}
+
+
+def test_empty_common_prompt_set_raises(tmp_path):
+    other = [("q1", "es", "US", 0.95, 0.8)]
+    runs = {
+        "base": write_run(tmp_path, "base", build_items(BASE_ROWS), BASE_POLICY),
+        "ft": write_run(tmp_path, "ft", build_items(other), {"q1": 1.0}),
+    }
+    with pytest.raises(ValueError, match="no prompt has a valid item in every run"):
+        run_main(tmp_path, runs)
