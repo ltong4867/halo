@@ -11,7 +11,8 @@
 #   - 1 GPU with 80 GB+ VRAM (for google/gemma-4-26B-A4B-it in bfloat16 via transformers).
 #   - Stock Halo training image (public.ecr.aws/whitecircle/halo:blackwell-1.3.1), which ships torch,
 #     transformers 5.26, peft, and the White Circle offline scorer.
-#   - Environment variables OPENROUTER_API_KEY and WHITECIRCLE_API_KEY set before invocation.
+#   - Environment variables OPENAI_API_KEY (faithfulness reader and readability judge) and WHITECIRCLE_API_KEY
+#     (policy checklist) set before invocation.
 #   - Optional overrides: CIVIC_DATA (default outputs/civic/eval_data) and
 #     CIVIC_DATASET (default notindependentwhoisthat/civic-plain-qa).
 
@@ -22,8 +23,8 @@ if [[ $# -lt 1 || $# -gt 3 ]]; then
   exit 2
 fi
 
-if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
-  echo "Error: OPENROUTER_API_KEY must be set in the environment." >&2
+if [[ -z "${OPENAI_API_KEY:-}" ]]; then
+  echo "Error: OPENAI_API_KEY must be set in the environment." >&2
   exit 1
 fi
 
@@ -95,9 +96,10 @@ python -m civic.eval.run_eval \
   --qa "$DATA/qa_eval.jsonl" \
   --docs "$DATA/civic_docs.parquet" \
   --out "$OUT/score" \
-  --reader-model qwen/qwen3-30b-a3b-instruct-2507 \
-  --reader-provider nebius \
-  --judge-model openai/gpt-5.6-luna \
+  --api openai \
+  --reader-model gpt-4.1-mini-2025-04-14 \
+  --reader-provider openai \
+  --judge-model gpt-5.6-luna \
   --judge-provider openai \
   --concurrency 16 \
   --max-invalid-share 0.5
