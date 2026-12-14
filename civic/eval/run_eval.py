@@ -82,9 +82,11 @@ async def judge_readability(client, args, requirements: list[str], completion: s
     payload = {
         "model": args.judge_model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0,
         "provider": {"order": [args.judge_provider], "allow_fallbacks": False, "require_parameters": True},
     }
+    # A reasoning judge takes no temperature, and require_parameters would then leave no endpoint (HTTP 404).
+    if args.judge_temperature is not None:
+        payload["temperature"] = args.judge_temperature
     served = None
     for _ in range(RETRIES + 1):
         body = await post_chat(client, OPENROUTER_URL, payload)
@@ -223,6 +225,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--reader-provider", required=True, help="the one OpenRouter provider the reader is pinned to")
     parser.add_argument("--judge-model", required=True, help="exact OpenRouter model id")
     parser.add_argument("--judge-provider", required=True, help="the one OpenRouter provider the judge is pinned to")
+    parser.add_argument(
+        "--judge-temperature",
+        type=float,
+        help="sampling temperature sent to the judge; omit for a reasoning judge, which accepts none",
+    )
     parser.add_argument("--rubric-dir", default="configs/civic", help="holds readability_<lang>.txt")
     parser.add_argument("--whitecircle", action="store_true", help="not implemented: raises")
     parser.add_argument("--max-invalid-share", type=float, default=0.2, help="exit non-zero above this share")

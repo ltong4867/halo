@@ -5,6 +5,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from civic.eval import generate, run_eval
 from civic.eval.generate import normalize_provider
 from civic.eval.metrics import aggregate_cells, compare_runs, constraints_met, paired_cluster_bootstrap, primary_scores
-from civic.eval.run_eval import parse_verdicts, score_item
+from civic.eval.run_eval import judge_readability, parse_verdicts, score_item
 
 TARGET_F, TARGET_P = 0.90, 0.98
 
@@ -324,7 +325,7 @@ class FakeScorer:
         )  # fmt: skip
 
 
-JUDGE_ARGS = SimpleNamespace(judge_model="judge/model", judge_provider="Fireworks")
+JUDGE_ARGS = SimpleNamespace(judge_model="judge/model", judge_provider="Fireworks", judge_temperature=None)
 ROW = {
     "prompt_id": "p", "doc_id": "d", "target_lang": "es", "jurisdiction": "federal", "model": "m", "completion": "texto",
 }  # fmt: skip
@@ -456,3 +457,28 @@ def test_loader_refuses_a_generations_file_with_two_models(tmp_path):
         run_eval.load_generations(args)
     (tmp_path / "g.jsonl").write_text(json.dumps(rows[0]) + "\n")
     assert len(run_eval.load_generations(args)) == 1
+
+
+@pytest.mark.parametrize("temperature", [None, 0.0])
+def test_judge_sends_a_temperature_only_when_given(temperature):
+    sent = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        content = json.dumps({"verdicts": [{"id": 1, "met": True, "reason": "ok"}]})
+        return httpx.Response(
+            200, json={"provider": "OpenAI", "choices": [{"message": {"content": content}, "finish_reason": "stop"}]}
+        )
+
+    args = argparse.Namespace(
+        judge_model="openai/gpt-5.6-luna", judge_provider="openai", judge_temperature=temperature
+    )
+
+    async def judge():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            return await judge_readability(client, args, ["Short sentences."], "Texto.")
+
+    verdicts = asyncio.run(judge())
+    assert [v["met"] for v in verdicts] == [True]
+    assert ("temperature" in sent[0]) is (temperature is not None)
+    assert sent[0]["provider"] == {"order": ["openai"], "allow_fallbacks": False, "require_parameters": True}
