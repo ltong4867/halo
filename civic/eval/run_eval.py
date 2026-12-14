@@ -18,14 +18,19 @@ import pandas as pd
 from civic.eval.generate import RETRIES, normalize_provider, post_chat
 from civic.eval.metrics import aggregate_cells, coerce_items, compare_runs, constraints_met, primary_scores
 from civic.reward import build_scorer
+from civic.reward.openrouter import OPENROUTER_BASE_URL
 
 logger = logging.getLogger(__name__)
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Where the reader and the judge are called, and the variable holding its key: OpenRouter pins a provider per call,
+# while OpenAI serves its own models directly.
+APIS = {
+    "openrouter": (OPENROUTER_BASE_URL, "OPENROUTER_API_KEY"),
+    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+}
 # Room for a reasoning judge's thinking and its verdicts. OpenRouter holds each call's maximum cost against the
 # balance while it runs, so an unbounded call at the model's full output limit can refuse a funded account (HTTP 402).
 JUDGE_MAX_TOKENS = 8192
-KEY_VARIABLE = "OPENROUTER_API_KEY"
 JUDGE_TIMEOUT_S = 60.0
 N_REQUIREMENTS = 5
 POLICY_CHECKED = False
@@ -82,19 +87,21 @@ async def judge_readability(client, args, requirements: list[str], completion: s
         n=len(requirements),
         text=completion,
     )
-    payload = {
-        "model": args.judge_model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": JUDGE_MAX_TOKENS,
-        "provider": {"order": [args.judge_provider], "allow_fallbacks": False, "require_parameters": True},
-    }
+    payload = {"model": args.judge_model, "messages": [{"role": "user", "content": prompt}]}
+    if args.api == "openrouter":
+        payload |= {
+            "max_tokens": JUDGE_MAX_TOKENS,
+            "provider": {"order": [args.judge_provider], "allow_fallbacks": False, "require_parameters": True},
+        }
+    else:
+        payload["max_completion_tokens"] = JUDGE_MAX_TOKENS
     # A reasoning judge takes no temperature, and require_parameters would then leave no endpoint (HTTP 404).
     if args.judge_temperature is not None:
         payload["temperature"] = args.judge_temperature
     served = None
     for _ in range(RETRIES + 1):
-        body = await post_chat(client, OPENROUTER_URL, payload)
-        served = body.get("provider")
+        body = await post_chat(client, f"{APIS[args.api][0]}/chat/completions", payload)
+        served = body.get("provider") if args.api == "openrouter" else args.judge_provider
         if normalize_provider(served) == normalize_provider(args.judge_provider):
             choice = (body.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content")
@@ -166,14 +173,21 @@ def load_generations(args: argparse.Namespace) -> list[dict]:
 
 
 async def score_all(rows: list[dict], args: argparse.Namespace) -> list[dict]:
-    key = os.environ.get(KEY_VARIABLE)
+    base_url, key_variable = APIS[args.api]
+    key = os.environ.get(key_variable)
     if not key:
-        raise SystemExit(f"set {KEY_VARIABLE}")
+        raise SystemExit(f"set {key_variable}")
     requirements = {
         lang: load_requirements(Path(args.rubric_dir) / f"readability_{lang}.txt") for lang in args.langs.split(",")
     }
     scorer = build_scorer(
-        args.qa, args.docs, args.reader_model, args.reader_provider, max_concurrency=args.concurrency
+        args.qa,
+        args.docs,
+        args.reader_model,
+        args.reader_provider,
+        base_url=base_url,
+        api_key_env=key_variable,
+        max_concurrency=args.concurrency,
     )
     semaphore = asyncio.Semaphore(args.concurrency)
     headers = {"Authorization": f"Bearer {key}"}
@@ -205,6 +219,9 @@ def write_outputs(items: list[dict], args: argparse.Namespace) -> None:
     meta = {
         "judge_model": args.judge_model,
         "judge_provider": args.judge_provider,
+        "reader_model": args.reader_model,
+        "reader_provider": args.reader_provider,
+        "api": args.api,
         "target_faithfulness": args.target_faithfulness,
         "target_policy": args.target_policy,
         "policy_checked": POLICY_CHECKED,
@@ -225,7 +242,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--docs", required=True, help="civic_docs.parquet")
     parser.add_argument("--out", required=True)
     parser.add_argument("--baseline", help="out directory of another run, for compare.csv")
-    parser.add_argument("--reader-model", required=True, help="exact OpenRouter id of the faithfulness reader")
+    parser.add_argument(
+        "--api", choices=sorted(APIS), default="openrouter", help="where the reader and the judge are called"
+    )
+    parser.add_argument("--reader-model", required=True, help="exact model id of the faithfulness reader")
     parser.add_argument("--reader-provider", required=True, help="the one OpenRouter provider the reader is pinned to")
     parser.add_argument("--judge-model", required=True, help="exact OpenRouter model id")
     parser.add_argument("--judge-provider", required=True, help="the one OpenRouter provider the judge is pinned to")

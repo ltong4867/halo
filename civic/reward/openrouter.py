@@ -108,6 +108,8 @@ class OpenRouterClient:
         self.model = model
         self.provider = provider
         self.base_url = base_url
+        # Any other base_url is the provider's own OpenAI-compatible endpoint: nothing to route or pin.
+        self._routed = base_url == OPENROUTER_BASE_URL
         self.max_concurrency = max_concurrency
         self.request_timeout = request_timeout
         self.max_retries = max_retries
@@ -124,13 +126,14 @@ class OpenRouterClient:
     ) -> ChatReply[T]:
         """One temperature-0 completion parsed by ``parse``, which raises :class:`ReplyFormatError` on a reply it cannot
         read. Raises :class:`ScorerCallError` when the retries run out or the request is refused."""
-        body = {
-            "model": self.model,
-            "messages": list(messages),
-            "temperature": 0,
-            "max_tokens": max_tokens,
-            "provider": {"order": [self.provider], "allow_fallbacks": False, "require_parameters": True},
-        }
+        body = {"model": self.model, "messages": list(messages), "temperature": 0}
+        if self._routed:
+            body |= {
+                "max_tokens": max_tokens,
+                "provider": {"order": [self.provider], "allow_fallbacks": False, "require_parameters": True},
+            }
+        else:
+            body["max_completion_tokens"] = max_tokens
         http, slots = self._session()
         failures: list[str] = []
         rate_limited = False
@@ -202,7 +205,7 @@ class OpenRouterClient:
             if code in _RETRYABLE_STATUSES:
                 raise _RetryableCallError(f"provider error {code}: {excerpt}", rate_limited=code == _RATE_LIMITED)
             raise ScorerCallError(f"{self.model} via {self.provider}: error in the reply: {excerpt}")
-        provider = payload.get("provider")
+        provider = payload.get("provider") if self._routed else self.provider
         if not isinstance(provider, str) or provider_key(provider) != provider_key(self.provider):
             raise _RetryableCallError(f"served by provider {provider!r}, not the pinned {self.provider!r}")
         try:

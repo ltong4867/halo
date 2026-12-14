@@ -325,7 +325,9 @@ class FakeScorer:
         )  # fmt: skip
 
 
-JUDGE_ARGS = SimpleNamespace(judge_model="judge/model", judge_provider="Fireworks", judge_temperature=None)
+JUDGE_ARGS = SimpleNamespace(
+    judge_model="judge/model", judge_provider="Fireworks", judge_temperature=None, api="openrouter"
+)
 ROW = {
     "prompt_id": "p", "doc_id": "d", "target_lang": "es", "jurisdiction": "federal", "model": "m", "completion": "texto",
 }  # fmt: skip
@@ -471,7 +473,7 @@ def test_judge_sends_a_temperature_only_when_given(temperature):
         )
 
     args = argparse.Namespace(
-        judge_model="openai/gpt-5.6-luna", judge_provider="openai", judge_temperature=temperature
+        judge_model="openai/gpt-5.6-luna", judge_provider="openai", judge_temperature=temperature, api="openrouter"
     )
 
     async def judge():
@@ -483,3 +485,26 @@ def test_judge_sends_a_temperature_only_when_given(temperature):
     assert ("temperature" in sent[0]) is (temperature is not None)
     assert sent[0]["max_tokens"] == run_eval.JUDGE_MAX_TOKENS
     assert sent[0]["provider"] == {"order": ["openai"], "allow_fallbacks": False, "require_parameters": True}
+
+
+def test_judge_on_openai_calls_it_directly_without_a_provider_pin():
+    sent = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append((str(request.url), json.loads(request.content)))
+        content = json.dumps({"verdicts": [{"id": 1, "met": False, "reason": "long"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+
+    args = argparse.Namespace(
+        judge_model="gpt-5.6-luna", judge_provider="openai", judge_temperature=None, api="openai"
+    )
+
+    async def judge():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            return await judge_readability(client, args, ["Short sentences."], "Texto.")
+
+    assert [v["met"] for v in asyncio.run(judge())] == [False]
+    url, body = sent[0]
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert "provider" not in body and "max_tokens" not in body
+    assert body["max_completion_tokens"] == run_eval.JUDGE_MAX_TOKENS

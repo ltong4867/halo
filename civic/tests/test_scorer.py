@@ -309,3 +309,20 @@ def test_a_rate_limit_waits_on_the_longer_backoff(monkeypatch):
     reply = asyncio.run(client.chat([{"role": "user", "content": "hi"}], max_tokens=8, parse=str))
     assert reply.value == '{"answers": []}'
     assert len(slept) == 1 and 5.0 <= slept[0] <= 15.0
+
+
+def test_a_direct_endpoint_takes_no_provider_pin_and_a_reply_without_one():
+    fake = FakeOpenRouter(provider=None, answers=ANSWERS, same={PAIRS[2].question: True})
+    client = OpenRouterClient(
+        "gpt-4.1-mini-2025-04-14",
+        "openai",
+        base_url="https://api.openai.com/v1",
+        api_key_env="OPENROUTER_API_KEY",
+        backoff_seconds=0.0,
+        transport=fake.transport(),
+    )
+    result = score(Scorer({"doc1": PAIRS}, SOURCE_CHARS, Reader(client)), "es", SPANISH_REWRITE)
+    assert result.score == 0.5 and result.provider == "openai"
+    for body in fake.requests:
+        assert "provider" not in body and "max_tokens" not in body
+        assert body["max_completion_tokens"] > 0 and body["temperature"] == 0

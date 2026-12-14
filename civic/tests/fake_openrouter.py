@@ -21,7 +21,7 @@ class FakeOpenRouter:
     """``answers`` maps a question to the reader's answer (unlisted: ``NOT STATED``); ``same`` maps a question to the
     equivalence verdict. ``override(attempt_index, body)`` may return a response that replaces the scripted one."""
 
-    provider: str = "DeepInfra"
+    provider: str | None = "DeepInfra"
     answers: dict[str, str] = field(default_factory=dict)
     same: dict[str, bool] = field(default_factory=dict)
     override: Callable[[int, dict], httpx.Response | None] | None = None
