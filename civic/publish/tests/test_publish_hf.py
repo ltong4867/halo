@@ -99,6 +99,9 @@ def test_model_upload_visibility_and_readme_upload(
     mock_api.create_repo.assert_called_once_with(
         repo_id="owner/civic-lora", repo_type="model", private=expected_private, exist_ok=True
     )
+    mock_api.update_repo_settings.assert_called_once_with(
+        repo_id="owner/civic-lora", repo_type="model", private=expected_private
+    )
     mock_api.upload_folder.assert_called_once_with(
         repo_id="owner/civic-lora", repo_type="model", folder_path=str(tmp_path), ignore_patterns=["README.md"]
     )
@@ -207,6 +210,9 @@ def test_space_upload_creates_static_space_and_uploads_folder_as_is(
         space_sdk="static",
         private=expected_private,
         exist_ok=True,
+    )
+    mock_api.update_repo_settings.assert_called_once_with(
+        repo_id="owner/civic-space", repo_type="space", private=expected_private
     )
     mock_api.upload_folder.assert_called_once_with(
         repo_id="owner/civic-space", repo_type="space", folder_path=str(tmp_path)

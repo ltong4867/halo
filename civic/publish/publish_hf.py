@@ -223,9 +223,13 @@ def publish(
     api = HfApi(token=token)
     if kind == "space":
         api.create_repo(repo_id=repo_id, repo_type="space", space_sdk="static", private=not public, exist_ok=True)
-        api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=str(folder))
     else:
         api.create_repo(repo_id=repo_id, repo_type=kind, private=not public, exist_ok=True)
+    # create_repo leaves an existing repo's visibility as it was, so --public has to set it.
+    api.update_repo_settings(repo_id=repo_id, repo_type=kind, private=not public)
+    if kind == "space":
+        api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=str(folder))
+    else:
         api.upload_folder(repo_id=repo_id, repo_type=kind, folder_path=str(folder), ignore_patterns=["README.md"])
         api.upload_file(
             path_or_fileobj=card.encode("utf-8"), path_in_repo="README.md", repo_id=repo_id, repo_type=kind
