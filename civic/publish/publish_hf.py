@@ -76,10 +76,14 @@ This dataset is a submission for the White Circle Halo Competition.
 
 ## Files
 
-- `civic_docs.parquet`: English US civic web pages.
-- `qa_train.jsonl` and `qa_eval.jsonl`: question-answer pairs for training and evaluation.
-- `prompts.parquet`: rewrite prompts paired with source pages.
-- `offline_grpo_<arm>.jsonl`: offline GRPO training rows.
+- `civic_docs.parquet`: English US civic web pages, with their train, val or test split.
+- `qa_train.jsonl` and `qa_eval.jsonl`: question-answer pairs for train/val pages and for test pages (reworded).
+- `prompts.parquet`: the rewrite prompts the training candidates were sampled from.
+- `offline_grpo_<arm>.jsonl`: offline GRPO training rows of each arm (`civic/train_arm.sh` checks their sha256).
+- `calibration.json`: the multipliers chosen on the validation split and the candidate statistics.
+- `eval/`: the files `civic/eval/score_model.sh` downloads (validation and test prompts in both languages, pages,
+  test questions).
+- `results/`: the generations and per-item scores behind the published numbers.
 
 ## Split Rule
 
