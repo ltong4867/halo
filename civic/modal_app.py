@@ -69,10 +69,10 @@ def download() -> str:
 
 @app.function(image=train_image, gpu=GPU, volumes={OUTPUTS: volume}, secrets=[hf_secret], timeout=4 * 3600)
 def train(config: str, overrides: list[str], dataset: str, dataset_sha256: str | None) -> dict:
-    """Runs one offline-GRPO config, then exports the adapter for vLLM; logs go to `<output_dir>_logs`, since Halo
-    refuses a non-empty output_dir. Raises when the dataset's hash differs from `dataset_sha256` (a stale file in the
-    volume) or when training fails. The export's exit code is returned, not raised, so a trained adapter whose export
-    fails stays usable through a merge."""
+    """Runs one offline-GRPO config, then exports its last `checkpoint-N` adapter for vLLM into `<output_dir>/engine`;
+    logs go to `<output_dir>_logs`, since Halo refuses a non-empty output_dir. Raises when the dataset's hash differs
+    from `dataset_sha256` (a stale file in the volume), when training fails or when it saved no checkpoint. The
+    export's exit code is returned, not raised, so a trained adapter whose export fails stays usable through a merge."""
     volume.reload()
     data = Path(REPO) / dataset
     digest = hashlib.sha256(data.read_bytes()).hexdigest()
@@ -86,13 +86,19 @@ def train(config: str, overrides: list[str], dataset: str, dataset_sha256: str |
     volume.commit()
     if code:
         raise RuntimeError(f"training exited with {code}; see {output_dir}_logs/train.log in the volume")
+    checkpoints = sorted(
+        (Path(REPO) / output_dir).glob("checkpoint-*"), key=lambda path: int(path.name.rsplit("-", 1)[1])
+    )
+    if not checkpoints:
+        raise RuntimeError(f"training saved no checkpoint under {output_dir}: set save_strategy to steps")
+    adapter = str(checkpoints[-1].relative_to(REPO))
     export = [
         sys.executable, "scripts/after_training/export_engine_adapter.py",
-        "--adapter_dir", output_dir, "--output_dir", f"{output_dir}/engine", "--rollout_backend", "vllm",
+        "--adapter_dir", adapter, "--output_dir", f"{output_dir}/engine", "--rollout_backend", "vllm",
     ]  # fmt: skip
     export_code = _run_logged(export, log_dir / "export.log")
     volume.commit()
-    return {"train_seconds": seconds, "dataset_sha256": digest, "export_exit_code": export_code}
+    return {"train_seconds": seconds, "dataset_sha256": digest, "adapter": adapter, "export_exit_code": export_code}
 
 
 def _wait_for_server(proc: subprocess.Popen) -> None:
@@ -177,31 +183,32 @@ def smoke(steps: int = 3) -> None:
 
 
 @app.local_entrypoint()
-def train_arms(arms: str, hashes: str, tag: str = "") -> None:
-    """Trains every arm in `arms` (comma-separated) in parallel into `outputs/civic/runs/<arm><tag>`; `hashes` gives
-    each arm's dataset sha256."""
+def train_arms(arms: str, hashes: str, seeds: str = "42", tag: str = "") -> None:
+    """Trains every arm in `arms` with every seed in `seeds` (both comma-separated) in parallel, into
+    `outputs/civic/runs/<arm>-s<seed><tag>`; `hashes` gives each arm's dataset sha256."""
     logging.basicConfig(level=logging.INFO)
     names = arms.split(",")
     expected = dict(zip(names, hashes.split(","), strict=True))
     calls = {
-        arm: train.spawn(
+        f"{arm}-s{seed}": train.spawn(
             f"configs/civic/offline_{arm}.yaml",
-            [f"--output_dir=outputs/civic/runs/{arm}{tag}"],
+            [f"--output_dir=outputs/civic/runs/{arm}-s{seed}{tag}", f"--seed={seed}"],
             f"outputs/civic/data/offline_grpo_{arm}.jsonl",
             expected[arm],
         )
         for arm in names
+        for seed in seeds.split(",")
     }
-    for arm, call in calls.items():
-        logger.info("%s: %s", arm, call.get())
+    for run, call in calls.items():
+        logger.info("%s: %s", run, call.get())
 
 
 @app.local_entrypoint()
-def generate_test(arms: str = "", limit: int = 0, tag: str = "") -> None:
-    """Greedy test-split completions from the base model and each trained arm's adapter
-    (`outputs/civic/runs/<arm><tag>/engine`)."""
+def generate_test(runs: str = "", limit: int = 0, tag: str = "") -> None:
+    """Greedy test-split completions from the base model and each trained run's adapter
+    (`outputs/civic/runs/<run><tag>/engine`, a run named `<arm>-s<seed>`)."""
     logging.basicConfig(level=logging.INFO)
-    adapters = {arm: f"outputs/civic/runs/{arm}{tag}/engine" for arm in arms.split(",") if arm}
+    adapters = {run: f"outputs/civic/runs/{run}{tag}/engine" for run in runs.split(",") if run}
     logger.info(
         "%s",
         generate.remote(

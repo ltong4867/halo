@@ -49,7 +49,10 @@ max_completion_length: 3072
 
 # --- Output ---
 output_dir: outputs/civic/runs/lagrangian
-save_strategy: "no"
+save_strategy: steps
+save_steps: 10
+save_only_model: true
+save_total_limit: 2
 eval_strategy: "no"
 logging_steps: 1
 logging_first_step: true
