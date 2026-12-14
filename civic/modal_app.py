@@ -201,16 +201,17 @@ def smoke(steps: int = 3, learning_rate: float = 0.0, limit: int = 2) -> None:
 
 
 @app.local_entrypoint()
-def train_arms(arms: str, hashes: str, seeds: str = "42", tag: str = "") -> None:
-    """Trains every arm in `arms` with every seed in `seeds` (both comma-separated) in parallel, into
-    `outputs/civic/runs/<arm>-s<seed><tag>`; `hashes` gives each arm's dataset sha256."""
+def train_arms(arms: str, hashes: str, seeds: str = "42", tag: str = "", variant: str = "") -> None:
+    """Trains every arm in `arms` with every seed in `seeds` (both comma-separated) in parallel, on
+    `configs/civic/offline_<arm><variant>.yaml` into `outputs/civic/runs/<arm><variant>-s<seed><tag>`; `hashes` gives
+    each arm's dataset sha256."""
     logging.basicConfig(level=logging.INFO)
     names = arms.split(",")
     expected = dict(zip(names, hashes.split(","), strict=True))
     calls = {
-        f"{arm}-s{seed}": train.spawn(
-            f"configs/civic/offline_{arm}.yaml",
-            [f"--output_dir=outputs/civic/runs/{arm}-s{seed}{tag}", f"--seed={seed}"],
+        f"{arm}{variant}-s{seed}": train.spawn(
+            f"configs/civic/offline_{arm}{variant}.yaml",
+            [f"--output_dir=outputs/civic/runs/{arm}{variant}-s{seed}{tag}", f"--seed={seed}"],
             f"outputs/civic/data/offline_grpo_{arm}.jsonl",
             expected[arm],
         )

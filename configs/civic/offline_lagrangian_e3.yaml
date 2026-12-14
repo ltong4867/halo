@@ -1,0 +1,66 @@
+# Civic arm `lagrangian_e3`: the lagrangian arm's dataset (offline_grpo_lagrangian.jsonl, same sha256) trained for
+# three epochs at learning rate 2e-4 instead of one at 5e-5, because the one-epoch adapters moved the model too little
+# to measure. Committed before launch, after the first test look, with its go/no-go rule:
+#   seed 42 only. Validation: the first sample of each of the 114 validation prompts, scored like the other runs.
+#   GO when the paired page-cluster bootstrap 95% interval of (lagrangian_e3-s42 - base) on the primary metric has a
+#   lower bound above 0. NO-GO: its test generations are never scored. GO: test is scored once against base and
+#   reported beside the first test look as a second, post-hoc look.
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+attn_implementation: sdpa  # global_head_dim=512 leaves mem-efficient SDPA as the only backend
+moe_balancing: none        # Gemma 4 has no aux-loss path
+chat_template: jinja-templates/gemma4/gemma4-chat.jinja  # serve generations with the same file
+force_chat_template: true
+expert_parallel_size: 1
+
+# --- LoRA (attention projections of the language model) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Dataset ---
+dataset:
+- outputs/civic/data/offline_grpo_lagrangian.jsonl
+
+# --- Offline GRPO ---
+advantage_method: z_norm
+loss_type: dapo
+kl_beta: 0.0
+initial_min_log_prob: -0.5
+use_chunked_grpo_logprobs: true  # 262k vocabulary
+
+# --- Training ---
+seed: 42
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 3.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 2.0e-04
+weight_decay: 0.0
+lr_scheduler_type: cosine
+warmup_steps: 4
+max_prompt_length: 3584
+max_completion_length: 3072
+
+# --- Output ---
+output_dir: outputs/civic/runs/lagrangian_e3
+save_strategy: steps
+save_steps: 10
+save_only_model: true
+save_total_limit: 2
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+generate_eval_examples: false
+dataloader_num_workers: 2
+remove_unused_columns: false

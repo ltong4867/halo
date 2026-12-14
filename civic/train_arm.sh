@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Retrains one civic offline-GRPO arm from the public dataset, on one GPU in the Halo image:
-#   bash civic/train_arm.sh <fixed|ptn|lagrangian> [seed]
+#   bash civic/train_arm.sh <fixed|ptn|lagrangian|lagrangian_e3> [seed]
 # It downloads offline_grpo_<arm>.jsonl from the Hub, checks it is the file the submitted adapters were trained on,
 # and runs that arm's config with only its dataset path pointed at the download. Everything it writes goes under
 # CIVIC_OUT (default $TMPDIR/civic, outside the repository): the adapter lands in runs/<arm>-s<seed>-<timestamp>.
 set -euo pipefail
 
-arm=${1:?usage: bash civic/train_arm.sh <fixed|ptn|lagrangian> [seed]}
+arm=${1:?usage: bash civic/train_arm.sh <fixed|ptn|lagrangian|lagrangian_e3> [seed]}
 seed=${2:-42}
 case "$arm" in
   fixed) expected=38b2bdb1b8231fed7e916d1b0f855ed2e7c70116e7edfb3bbe1a4a7004f62311 ;;
   ptn) expected=35aeba54ccfea0b93b4404fd55bbd6b4787606d0f64af101e2b318de37ce25a9 ;;
-  lagrangian) expected=02c2febaf7f410d71f4b59cec3877169c89625e2e070d662224ab20148d55161 ;;
-  *) echo "unknown arm '$arm': use fixed, ptn or lagrangian" >&2; exit 2 ;;
+  lagrangian | lagrangian_e3) expected=02c2febaf7f410d71f4b59cec3877169c89625e2e070d662224ab20148d55161 ;;
+  *) echo "unknown arm '$arm': use fixed, ptn, lagrangian or lagrangian_e3" >&2; exit 2 ;;
 esac
 repo=${CIVIC_DATASET_REPO:-notindependentwhoisthat/civic-plain-qa}
-file=offline_grpo_${arm}.jsonl
+file=offline_grpo_${arm%_e3}.jsonl  # lagrangian_e3 trains on the lagrangian rows
 out=${CIVIC_OUT:-${TMPDIR:-/tmp}/civic}
 data_file=$out/data/$file
 
