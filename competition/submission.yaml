@@ -75,7 +75,7 @@ result:
   value: 0.1574       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 42
-  conditions: "Test split: 208 prompts from 104 pages (Spanish and Chinese), 3 samples per prompt at temperature 0.7 from vLLM on one B200. Reader gpt-4.1-mini-2025-04-14 at temperature 0, judge gpt-5.6-luna, White Circle 7-policy checklist. Difference +0.0010, 95% paired bootstrap interval over pages [-0.0144, 0.0163]: no detectable change. Seed 43 of the same arm: 0.1522. Re-scoring base's identical rewrites: 0.1471."    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "Test split: 208 prompts from 104 pages (Spanish and Chinese), 3 samples per prompt at temperature 0.7 from vLLM on one B200; repeats counts these three sampled passes over the test set, each scored once. Reader gpt-4.1-mini-2025-04-14 at temperature 0, judge gpt-5.6-luna, White Circle 7-policy checklist. Difference +0.0010, 95% paired bootstrap interval over pages [-0.0144, 0.0163]: no detectable change. Seed 43 of the same arm: 0.1522. Re-scoring base's identical rewrites: 0.1471."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
