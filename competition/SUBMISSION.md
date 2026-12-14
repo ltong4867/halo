@@ -52,7 +52,9 @@ set `CIVIC_POLICY_CONFIG` to a copy holding the IDs that `halo run create-whitec
 
 ## Limits
 
-One epoch at learning rate 5e-5 moved the model too little to measure. There are two seeds per arm, and the arms are
+One epoch at learning rate 5e-5 moved the model too little to measure. A pre-registered second run (three epochs at
+2e-4, seed 42) moved it more, traded faithfulness for readability, and failed its validation bar: +0.0140
+[-0.0140, 0.0421] against base, so its test rewrites were never scored. There are two seeds per arm, and the arms are
 not ranked. Evaluation used different scorers than training, because the OpenRouter credit ran out. A single LLM judge
 scored readability, with no human evaluation, and it scored identical rewrites differently on re-scoring. The
 multipliers were calibrated on Spanish validation groups only. Online GRPO with a PID multiplier, and Hindi, were
