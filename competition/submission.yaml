@@ -28,13 +28,13 @@ track: "ft-gemma"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal", "openrouter", "white-circle"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Plain-language civic pages in Spanish and Chinese with fact constraints, offline GRPO on Gemma 4 (null result)"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "Gemma 4 26B-A4B rewrites English US government pages (federal, Maryland, Howard County) as plain Spanish and Simplified Chinese. Each rewrite gets three scores: faithfulness (a fixed reader answers the page's question-answer pairs from the rewrite alone), a White Circle checklist of seven failure modes, and an LLM judge's plain-language checklist. Faithfulness and the checklist are constraints, readability the objective. Three ways of combining them (raw sum, per-group standardization, and constraint terms clipped at their targets with multipliers chosen on validation) build three Halo offline GRPO datasets from the same base-model candidates; each trains a LoRA adapter. On held-out pages the adapters do not measurably change the result, and re-scoring identical rewrites moves the metric more than training did. All code is in civic/ and configs/civic/; Halo itself is unchanged."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,11 +55,11 @@ base_commit: "b9da225f323f6deb8153d9db6b7fc401abca8b73"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "bash civic/train_arm.sh lagrangian 42"       # ONE command that reproduces your result
+  config: "configs/civic/offline_lagrangian.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 7     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -69,18 +69,18 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "held-out primary metric: plain-language readability (share of 5 judge requirements met) counted only where faithfulness >= 0.90 and the policy checklist >= 0.98, else 0"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "mean score in [0, 1]"
+  baseline: 0.1564    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.1574       # the same WITH it
+  repeats: 3     # how many times you measured each side. At least 3.
+  seed: 42
+  conditions: "Test split: 208 prompts from 104 pages (Spanish and Chinese), 3 samples per prompt at temperature 0.7 from vLLM on one B200. Reader gpt-4.1-mini-2025-04-14 at temperature 0, judge gpt-5.6-luna, White Circle 7-policy checklist. Difference +0.0010, 95% paired bootstrap interval over pages [-0.0144, 0.0163]: no detectable change. Seed 43 of the same arm: 0.1522. Re-scoring base's identical rewrites: 0.1471."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points: [{"label": "Spanish, federal (37 prompts)", "baseline": 0.1874, "value": 0.182}, {"label": "Spanish, Howard County (19 prompts)", "baseline": 0.1965, "value": 0.193}, {"label": "Spanish, Maryland (48 prompts)", "baseline": 0.1764, "value": 0.1403}, {"label": "Chinese, federal (37 prompts)", "baseline": 0.1261, "value": 0.1622}, {"label": "Chinese, Howard County (19 prompts)", "baseline": 0.1404, "value": 0.1649}, {"label": "Chinese, Maryland (48 prompts)", "baseline": 0.1264, "value": 0.1347}, {"label": "all 208 prompts", "baseline": 0.1564, "value": 0.1574}]        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -103,15 +103,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/notindependentwhoisthat/civic-plain-gemma4-26b-a4b-lagrangian-s42"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  recipe: "configs/civic/offline_lagrangian.yaml"            # path of the Halo config you trained with
+  command: "python scripts/training/grpo/offline.py configs/civic/offline_lagrangian.yaml --seed=42 --output_dir=outputs/civic/runs/lagrangian-s42-v3"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/notindependentwhoisthat/civic-plain-qa"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "civic/pipeline/data.sh (civic/data, civic/reward)"      # path of the code that generated it
+  generated_with: ["OpenRouter: anthropic/claude-sonnet-5.5", "OpenRouter: google/gemma-4-26B-A4B-it", "OpenRouter: qwen/qwen3-30b-a3b-instruct-2507", "OpenRouter: anthropic/claude-haiku-5.5"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "bash civic/eval/score_model.sh lagrangian-s42 notindependentwhoisthat/civic-plain-gemma4-26b-a4b-lagrangian-s42 0"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "https://huggingface.co/datasets/notindependentwhoisthat/civic-plain-qa/tree/main/eval"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -121,8 +121,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "Modal: every GPU job on B200s (smoke tests, six LoRA trainings of 5 to 7 minutes each, vLLM generation of every validation and test rewrite). OpenRouter: the QA teacher, the training-time reader and judge, and the base-model candidates. White Circle: the policy term, a seven-policy checklist that ran about 6,000 scorings (1,120 training candidates and every evaluation rewrite) through Halo's score_offline_grpo.py."          # which partner platforms you used, and for what
+  url: "https://huggingface.co/spaces/notindependentwhoisthat/civic-plain-language"           # where to look at what you built, for example a demo
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -150,16 +150,16 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+builds_on: ["Safe RLHF, arXiv:2310.12773: constraints as Lagrangian terms", "Constrained GRPO, arXiv:2602.05863: advantages normalized per reward term", "NeMo RL multi-reward GDPO mode: per-component normalization", "Halo offline GRPO and White Circle checklist policies; google/gemma-4-26B-A4B-it"]       # anyone else's published work you reused. You only get credit for what you add on top.
+writeup: "https://huggingface.co/spaces/notindependentwhoisthat/civic-plain-language"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts: ["https://huggingface.co/datasets/notindependentwhoisthat/civic-plain-qa/tree/main/results", "civic/pipeline/"]       # paths with logs, traces or profiles
+agents: [{"name": "Claude Code", "model": ""}, {"name": "Devin", "model": ""}, {"name": "Hoplite", "model": ""}, {"name": "Capy", "model": ""}]          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "The eval command needs OPENAI_API_KEY (reader and judge) and WHITECIRCLE_API_KEY (checklist); the policy IDs in configs/civic/policy_score.yaml belong to our White Circle account, so another account sets CIVIC_POLICY_CONFIG to a copy holding the IDs that halo run create-whitecircle-policies prints for civic/policies/checklist.json. The reported numbers came from vLLM on Modal (civic/pipeline/train_generate.sh and score.sh); score_model.sh generates with transformers. run.minutes excludes the 52 GB model download."           # free form: anything else the judges should know
+limitations: "No measurable gain: one epoch at learning rate 5e-5 moved the model little. Two seeds per arm, and the arms are not ranked. Evaluation scorers differ from training ones (OpenRouter credit ran out). One LLM judge, no human evaluation; the judge scored 302 of 624 identical rewrites differently on re-scoring. Multipliers calibrated on Spanish validation groups only. Online GRPO with a PID multiplier and Hindi were planned but not run."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
